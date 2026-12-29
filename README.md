@@ -17,6 +17,8 @@ right-click menu, or pick the DAW ports on the panel.
 
 ## Controls
 
+![The Launch Control 3 and what each control does](docs/controls.svg)
+
 | Controller | What it does |
 |---|---|
 | Knobs 1–16 | the page's 16 CV outputs; the step size is a setting |
@@ -83,6 +85,7 @@ On LC3:
     make install                # RACK_DIR = the Rack SDK's folder
     make -C test check          # offline test with a simulated controller
     uv run --script tools/gen_panel.py    # regenerate the panels
+    python3 tools/gen_diagram.py          # regenerate the picture above
 
 ## License
 
