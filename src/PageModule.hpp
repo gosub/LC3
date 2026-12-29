@@ -19,6 +19,24 @@ static const VoltRange VOLT_RANGES[] = {
 };
 static constexpr int NUM_VOLT_RANGES = sizeof(VOLT_RANGES) / sizeof(VOLT_RANGES[0]);
 
+// How far one encoder step goes. Every range starts on a whole volt, so
+// semitones and cents always fall on the 1 V/oct grid.
+struct KnobStep {
+    float volts;       // 0 = a fraction of the range instead
+    int   divisions;
+    const char* label;
+    float size(const VoltRange& r) const {
+        return volts > 0.f ? volts : (r.max - r.min) / divisions;
+    }
+};
+static const KnobStep KNOB_STEPS[] = {
+    {0.f,          100, "Coarse (range / 100)"},
+    {0.f,         1000, "Fine (range / 1000)"},
+    {1.f / 12,       0, "Semitone (1/12 V)"},
+    {1.f / 1200,     0, "Cent (1/1200 V)"},
+};
+static constexpr int NUM_KNOB_STEPS = sizeof(KNOB_STEPS) / sizeof(KNOB_STEPS[0]);
+
 struct Rgb { uint8_t r, g, b; };
 
 struct PageColor { Rgb rgb; const char* name; };
@@ -86,7 +104,7 @@ struct ToHost {
 // One page of controls: what LC3 and LC3+ have in common.
 //
 // Threads: menus run on the UI thread and only write single scalars (range,
-// momentary, color); process() reconciles the rest of the state with them.
+// step, momentary, color); process() reconciles the rest of the state with them.
 
 struct PageModule : Module {
     enum OutputIds {
@@ -100,12 +118,12 @@ struct PageModule : Module {
         NUM_PAGE_LIGHTS
     };
 
-    static constexpr int   KNOB_STEPS  = 100;      // steps from end to end
     static constexpr float SMOOTH_TIME = 0.005f;   // seconds, against zipper noise
     static constexpr float GATE_VOLTAGE = 10.f;
 
     // Settings
     int  range[NUM_KNOBS];
+    int  step[NUM_KNOBS];
     bool momentary[NUM_BUTTONS];
     int  colorIndex;               // -1 = by page number
 
@@ -152,7 +170,7 @@ struct PageModule : Module {
 
     void resetPage() {
         for (int i = 0; i < NUM_KNOBS; i++) {
-            range[i] = 0;
+            range[i] = step[i] = 0;
             volts[i] = smoothed[i] = sampledVolts[i] = 0.f;
         }
         for (int i = 0; i < NUM_BUTTONS; i++)
@@ -235,8 +253,9 @@ struct PageModule : Module {
 
     void turnKnob(int i, int steps) {
         const VoltRange& r = VOLT_RANGES[range[i]];
-        float pos = std::round(level(i) * KNOB_STEPS) + steps;
-        volts[i] = r.min + (r.max - r.min) * clamp(pos / KNOB_STEPS, 0.f, 1.f);
+        const float size = KNOB_STEPS[step[i]].size(r);
+        float pos = std::round((volts[i] - r.min) / size) + steps;
+        volts[i] = clamp(r.min + pos * size, r.min, r.max);
     }
 
     void updateOutputs(float sampleTime) {
@@ -312,10 +331,12 @@ struct PageModule : Module {
     json_t* dataToJson() override {
         json_t* root = json_object();
         json_t* jRange   = json_array();
+        json_t* jStep    = json_array();
         json_t* jVolts   = json_array();
         json_t* jSampled = json_array();
         for (int i = 0; i < NUM_KNOBS; i++) {
             json_array_append_new(jRange,   json_integer(range[i]));
+            json_array_append_new(jStep,    json_integer(step[i]));
             json_array_append_new(jVolts,   json_real(volts[i]));
             json_array_append_new(jSampled, json_real(sampledVolts[i]));
         }
@@ -323,6 +344,7 @@ struct PageModule : Module {
         for (int i = 0; i < NUM_BUTTONS; i++)
             json_array_append_new(jMomentary, json_boolean(momentary[i]));
         json_object_set_new(root, "range",          jRange);
+        json_object_set_new(root, "step",           jStep);
         json_object_set_new(root, "volts",          jVolts);
         json_object_set_new(root, "momentary",      jMomentary);
         json_object_set_new(root, "toggled",        json_integer(toggled));
@@ -338,6 +360,8 @@ struct PageModule : Module {
         for (int i = 0; i < NUM_KNOBS; i++) {
             if ((j = json_array_get(json_object_get(root, "range"), i)))
                 range[i] = clamp((int) json_integer_value(j), 0, NUM_VOLT_RANGES - 1);
+            if ((j = json_array_get(json_object_get(root, "step"), i)))
+                step[i] = clamp((int) json_integer_value(j), 0, NUM_KNOB_STEPS - 1);
             if ((j = json_array_get(json_object_get(root, "volts"), i)))
                 volts[i] = smoothed[i] = (float) json_number_value(j);
             if ((j = json_array_get(json_object_get(root, "sampledVolts"), i)))
@@ -442,6 +466,15 @@ struct PageWidget : ModuleWidget {
                 appendRangeMenu(sub, string::f("Knob %d", i + 1), m, i, i + 1);
         }));
 
+        menu->addChild(createSubmenuItem("Knob steps", "", [=](Menu* sub) {
+            appendStepMenu(sub, "All knobs", m, 0, NUM_KNOBS);
+            appendStepMenu(sub, "Upper row (1–8)", m, 0, 8);
+            appendStepMenu(sub, "Lower row (9–16)", m, 8, 16);
+            sub->addChild(new MenuSeparator);
+            for (int i = 0; i < NUM_KNOBS; i++)
+                appendStepMenu(sub, string::f("Knob %d", i + 1), m, i, i + 1);
+        }));
+
         menu->addChild(createSubmenuItem("Button modes", "", [=](Menu* sub) {
             appendModeMenu(sub, "All buttons", m, 0, NUM_BUTTONS);
             sub->addChild(new MenuSeparator);
@@ -469,6 +502,21 @@ struct PageWidget : ModuleWidget {
                 sub->addChild(createCheckMenuItem(VOLT_RANGES[r].label, "",
                     [=]() { return common() == r; },
                     [=]() { for (int i = first; i < last; i++) m->range[i] = r; }));
+        }));
+    }
+
+    static void appendStepMenu(Menu* menu, std::string label, PageModule* m, int first, int last) {
+        auto common = [=]() {
+            for (int i = first; i < last; i++)
+                if (m->step[i] != m->step[first]) return -1;
+            return m->step[first];
+        };
+        int c = common();
+        menu->addChild(createSubmenuItem(label, c < 0 ? "" : KNOB_STEPS[c].label, [=](Menu* sub) {
+            for (int s = 0; s < NUM_KNOB_STEPS; s++)
+                sub->addChild(createCheckMenuItem(KNOB_STEPS[s].label, "",
+                    [=]() { return common() == s; },
+                    [=]() { for (int i = first; i < last; i++) m->step[i] = s; }));
         }));
     }
 

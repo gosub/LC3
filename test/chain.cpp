@@ -154,7 +154,7 @@ int main() {
     run();
     check("knob 1 at 2.5 V", near(knob(a, 0), 2.5f));
     check("knob 16 adds its steps", near(knob(a, 15), 1.f));
-    check("the screen shows the knob", dev.text[1] == "KNOB 16  1.00 V");
+    check("the screen shows the knob", dev.text[1] == "KNOB 16  1.000 V");
     check("other pages stay", near(knob(b, 0), 0.f));
     turn(1, 63); turn(1, 63);
     run();
@@ -258,6 +258,40 @@ int main() {
     turn(1, 1);
     run();
     check("no event is applied twice", near(knob(b, 1), 0.2f));
+
+    // Step sizes, on page 2
+    auto exact = [](float x, float y) { return std::fabs(x - y) < 2e-5f; };
+    b->range[4] = 6;             // -5 - +5 V
+    b->volts[4] = 0.f;
+    b->step[4]  = 2;
+    turn(4, 7);
+    run();
+    check("a semitone step", exact(knob(b, 4), 7.f / 12));
+    for (int i = 0; i < 17; i++) turn(4, 1);
+    run();
+    check("24 semitones are exactly 2 V", exact(knob(b, 4), 2.f));
+    b->step[4] = 3;
+    turn(4, -1);
+    run();
+    check("a cent step", exact(knob(b, 4), 2.f - 1.f / 1200));
+    b->step[4] = 2;
+    turn(4, 1);
+    run();
+    check("back on the semitone grid", exact(knob(b, 4), 25.f / 12));
+    b->range[4] = 0;
+    b->volts[4] = 1.f;
+    b->step[4]  = 1;
+    turn(4, 1);
+    run();
+    check("a fine step", exact(knob(b, 4), 1.01f));
+    b->step[4] = 2;
+    turn(4, 63); turn(4, 63);
+    run();
+    check("semitones stop at the top of the range", exact(knob(b, 4), 10.f));
+    json_t* steps = b->dataToJson();
+    b->step[4] = 0;
+    b->dataFromJson(steps);
+    check("the step is saved", b->step[4] == 2);
 
     // Controller
     dev.leds.clear();

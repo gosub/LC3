@@ -19,7 +19,7 @@ right-click menu, or pick the DAW ports on the panel.
 
 | Controller | What it does |
 |---|---|
-| Knobs 1–16 | the page's 16 CV outputs, 100 steps over the range |
+| Knobs 1–16 | the page's 16 CV outputs; the step size is a setting |
 | Buttons 1–8 | the page's 8 gate outputs, 10 V |
 | Page up / down | previous / next page |
 | Shift | hold: see below |
@@ -45,6 +45,9 @@ On every module:
 
 - **Knob ranges**: 0–10, 0–5, 0–2, 0–1, ±1, ±2, ±5 or ±10 V, for all knobs, a
   row, or one. A knob keeps its voltage when its range changes, if it fits.
+- **Knob steps**: how far one step goes, for all knobs, a row, or one. Coarse
+  (range / 100), fine (range / 1000), or for 1 V/oct a semitone or a cent. A
+  knob moves onto the new grid at its next turn.
 - **Button modes**: momentary or toggle, for all buttons or one.
 - **Page color**: by page number, or fixed.
 

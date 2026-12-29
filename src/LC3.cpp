@@ -206,7 +206,7 @@ struct LC3 : PageModule {
         if (lastTouched < 0)
             line[0] = 0;
         else if (lastTouched < NUM_KNOBS)
-            std::snprintf(line, sizeof line, "KNOB %d  %.2f V", lastTouched + 1,
+            std::snprintf(line, sizeof line, "KNOB %d  %.3f V", lastTouched + 1,
                           v.volts[lastTouched]);
         else
             std::snprintf(line, sizeof line, "BUTTON %d  %s", lastTouched - NUM_KNOBS + 1,
