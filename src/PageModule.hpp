@@ -24,17 +24,18 @@ static constexpr int NUM_VOLT_RANGES = sizeof(VOLT_RANGES) / sizeof(VOLT_RANGES[
 struct KnobStep {
     float volts;       // 0 = a fraction of the range instead
     int   divisions;
+    int   saved;       // its number in patches, whatever the menu's order
     const char* label;
     float size(const VoltRange& r) const {
         return volts > 0.f ? volts : (r.max - r.min) / divisions;
     }
 };
 static const KnobStep KNOB_STEPS[] = {
-    {0.f,          100, "Coarse (range / 100)"},
-    {0.f,         1000, "Fine (range / 1000)"},
-    {1.f / 12,       0, "Semitone (1/12 V)"},
-    {1.f / 1200,     0, "Cent (1/1200 V)"},
-    {0.001f,         0, "Ultrafine (0.001 V)"},   // last: patches save the position
+    {0.f,          100, 0, "Coarse (range / 100)"},
+    {0.f,         1000, 1, "Fine (range / 1000)"},
+    {0.001f,         0, 4, "Ultrafine (0.001 V)"},
+    {1.f / 12,       0, 2, "Semitone (1/12 V)"},
+    {1.f / 1200,     0, 3, "Cent (1/1200 V)"},
 };
 static constexpr int NUM_KNOB_STEPS = sizeof(KNOB_STEPS) / sizeof(KNOB_STEPS[0]);
 
@@ -392,7 +393,7 @@ struct PageModule : Module {
         json_t* jSampled = json_array();
         for (int i = 0; i < NUM_KNOBS; i++) {
             json_array_append_new(jRange,   json_integer(range[i]));
-            json_array_append_new(jStep,    json_integer(step[i]));
+            json_array_append_new(jStep,    json_integer(KNOB_STEPS[step[i]].saved));
             json_array_append_new(jSlew,    json_integer(slew[i]));
             json_array_append_new(jVolts,   json_real(volts[i]));
             json_array_append_new(jSampled, json_real(sampledVolts[i]));
@@ -420,7 +421,8 @@ struct PageModule : Module {
             if ((j = json_array_get(json_object_get(root, "range"), i)))
                 range[i] = clamp((int) json_integer_value(j), 0, NUM_VOLT_RANGES - 1);
             if ((j = json_array_get(json_object_get(root, "step"), i)))
-                step[i] = clamp((int) json_integer_value(j), 0, NUM_KNOB_STEPS - 1);
+                for (int s = 0; s < NUM_KNOB_STEPS; s++)
+                    if (KNOB_STEPS[s].saved == json_integer_value(j)) step[i] = s;
             if ((j = json_array_get(json_object_get(root, "slew"), i)))
                 slew[i] = clamp((int) json_integer_value(j), 0, NUM_KNOB_SLEWS - 1);
             if ((j = json_array_get(json_object_get(root, "volts"), i)))
