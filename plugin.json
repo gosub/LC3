@@ -1,0 +1,24 @@
+{
+  "slug": "LC3",
+  "name": "LC3",
+  "version": "2.0.0",
+  "license": "GPL-3.0-or-later",
+  "brand": "LC3",
+  "author": "Giampaolo Guiducci",
+  "authorEmail": "giampaolo.guiducci@gmail.com",
+  "authorUrl": "https://github.com/gosub",
+  "modules": [
+    {
+      "slug": "LC3",
+      "name": "LC3",
+      "description": "Novation Launch Control 3 connection and first page: 16 knob CVs and 8 button gates.",
+      "tags": ["Controller", "MIDI"]
+    },
+    {
+      "slug": "LC3Plus",
+      "name": "LC3+",
+      "description": "Another page of 16 knobs and 8 buttons. Attach to the right of LC3.",
+      "tags": ["Controller", "MIDI", "Expander"]
+    }
+  ]
+}
