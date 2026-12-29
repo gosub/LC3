@@ -498,7 +498,7 @@ struct PageWidget : ModuleWidget {
 
     // The page number and the jacks, in an 8HP block starting at x0 (mm).
     void addPage(PageModule* module, float x0, int previewPage) {
-        PageNumber* number = createWidget<PageNumber>(mm2px(Vec(x0 + 15.32f, 14.f)));
+        PageNumber* number = createWidget<PageNumber>(mm2px(Vec(x0 + 20.2f, 14.f)));
         number->box.size = mm2px(Vec(10.f, 5.5f));
         number->module  = module;
         number->preview = previewPage;

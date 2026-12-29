@@ -50,6 +50,7 @@ class Panel:
 
     def page(self, x0):
         """The jack block shared by both modules."""
+        self.text("PAGE", x0 + 14.4, 16.75, 2.0)
         self.text("KNOBS", x0 + COL0 + COL_PITCH / 2, 22.4, 1.5)
         self.text("BUTTONS", x0 + COL0 + COL_PITCH * 2, 22.4, 1.5)
         for col in range(3):
