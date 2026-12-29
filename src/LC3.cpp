@@ -61,6 +61,7 @@ struct Latch {
 struct LC3 : PageModule {
     enum LightIds {
         TEMP_LIGHT = NUM_PAGE_LIGHTS,
+        HOLD_LIGHT,
         NUM_LIGHTS
     };
 
@@ -69,6 +70,7 @@ struct LC3 : PageModule {
 
     // Settings
     Latch temp;                  // Function: changes are temporary
+    Latch hold;                  // Track left: the outputs stand still
 
     // State
     int  currentPage = 0;        // as chosen; may exceed a shortened chain
@@ -91,6 +93,7 @@ struct LC3 : PageModule {
         config(0, 0, NUM_OUTPUTS, NUM_LIGHTS);
         configPageOutputs();
         configLight(TEMP_LIGHT, "Temp: changes go back when it ends");
+        configLight(HOLD_LIGHT, "Hold: outputs stand still, changes come out when it ends");
         linked = active = true;
         forgetSent();
     }
@@ -108,6 +111,7 @@ struct LC3 : PageModule {
         PageModule::onReset(e);
         currentPage  = 0;
         temp         = Latch();
+        hold         = Latch();
         lastTouched  = -1;
         releaseAll   = true;
         if (midiInput.getDeviceId() < 0 && midiOutput.getDeviceId() < 0)
@@ -218,7 +222,8 @@ struct LC3 : PageModule {
         return NAV[led - NUM_BUTTONS];
     }
 
-    static int32_t ledColor(const PageView& v, int led, int pageCount, bool temp) {
+    static int32_t ledColor(const PageView& v, int led, int pageCount,
+                            bool temp, bool hold) {
         float b = 0.f;
         if (led < NUM_KNOBS)
             b = ledBrightness(v.levels[led]);
@@ -230,7 +235,9 @@ struct LC3 : PageModule {
             b = v.page > 0 ? 0.5f : 0.f;
         else if (led == NUM_LEDS - 1)                  // Function: Temp
             b = temp ? 1.f : 0.1f;
-        // Track is reserved, and dark
+        else if (led == NUM_KNOBS + NUM_BUTTONS + 2)   // Track left: Hold
+            b = hold ? 1.f : 0.1f;
+        // Track right is reserved, and dark
         auto channel = [=](uint8_t c) { return (int32_t) std::round(c * b * 127.f / 255.f); };
         return channel(v.color.r) << 16 | channel(v.color.g) << 8 | channel(v.color.b);
     }
@@ -241,7 +248,7 @@ struct LC3 : PageModule {
         for (int n = 0; n < NUM_LEDS && budget > 0; n++) {
             int led = nextLed;
             nextLed = (nextLed + 1) % NUM_LEDS;
-            int32_t c = ledColor(v, led, pageCount, temp.on);
+            int32_t c = ledColor(v, led, pageCount, temp.on, hold.on);
             if (c == sentLeds[led]) continue;
             sentLeds[led] = c;
             sendSysex({lc3::CMD_LED, lc3::CMD_LED_RGB, ledControl(led),
@@ -253,7 +260,7 @@ struct LC3 : PageModule {
     void sendText(const PageView& v, int pageCount) {
         char title[sizeof sentTitle], line[sizeof sentLine];
         std::snprintf(title, sizeof title, "PAGE %d/%d%s", v.page + 1, pageCount,
-                      temp.on ? " TEMP" : "");
+                      temp.on && hold.on ? " T+H" : temp.on ? " TEMP" : hold.on ? " HOLD" : "");
         if (lastTouched < 0)
             line[0] = 0;
         else if (lastTouched < NUM_KNOBS)
@@ -280,6 +287,7 @@ struct LC3 : PageModule {
     void releaseControls() {
         releaseAll = true;
         temp.letGo();
+        hold.letGo();
     }
 
     PageEvent receive(const midi::Message& msg, int page, int pageCount) {
@@ -296,7 +304,7 @@ struct LC3 : PageModule {
                 knob = 8 + cc - lc3::ENCODER_ROW2;
             if (knob < 0) return none;
             lastTouched = knob;
-            temp.used = true;
+            temp.used = hold.used = true;
             return {PageEvent::KNOB, (int8_t) knob, (int8_t) (value - lc3::RELATIVE_CENTER)};
         }
         if (status == lc3::CC_CH1) {
@@ -304,11 +312,12 @@ struct LC3 : PageModule {
                 int button = cc - lc3::BUTTON_FIRST;
                 if (value > 0) {
                     lastTouched = NUM_KNOBS + button;
-                    temp.used = true;
+                    temp.used = hold.used = true;
                 }
                 return {value > 0 ? PageEvent::PRESS : PageEvent::RELEASE, (int8_t) button, 0};
             }
             if (cc == lc3::FUNCTION) temp.press(value > 0);
+            if (cc == lc3::TRACK_LEFT) hold.press(value > 0);
             if (value > 0 && (cc == lc3::PAGE_UP || cc == lc3::PAGE_DOWN)) {
                 int to = clamp(page + (cc == lc3::PAGE_UP ? 1 : -1), 0, pageCount - 1);
                 if (to != page) lastTouched = -1;
@@ -364,15 +373,18 @@ struct LC3 : PageModule {
             if (currentPage != before) page = currentPage;
         }
         temp.update();
+        hold.update();
 
         msg.valid  = true;
         msg.temp   = temp.on;
+        msg.hold   = hold.on;
         msg.index  = 0;
         msg.active = page;
         applyMessage(msg);
         forwardRight(msg);
         updateOutputs(args.sampleTime);
         lights[TEMP_LIGHT].setBrightness(temp.on ? 1.f : 0.f);
+        lights[HOLD_LIGHT].setBrightness(hold.on ? 1.f : 0.f);
 
         if (inDawMode) {
             bool ledsDue = ledTimer.process(args.sampleTime) >= 1e-3f;
@@ -403,6 +415,7 @@ struct LC3 : PageModule {
         json_object_set_new(root, "midiOutput",   midiOutput.toJson());
         json_object_set_new(root, "currentPage",  json_integer(currentPage));
         temp.toJson(root, "temp", "tempMode");
+        hold.toJson(root, "hold", "holdMode");
         return root;
     }
 
@@ -415,6 +428,7 @@ struct LC3 : PageModule {
             currentPage = std::max(0, (int) json_integer_value(j));
         if (json_object_get(root, "tempMode")) {
             temp.fromJson(root, "temp", "tempMode");
+            hold.fromJson(root, "hold", "holdMode");
         } else {
             // Patches from when Temp was called hold, and Shift before that
             if ((j = json_object_get(root, "shiftToggles")))
@@ -444,7 +458,9 @@ struct LC3Widget : PageWidget {
         addPort(module ? &module->midiInput : nullptr, 31.f);
         addPort(module ? &module->midiOutput : nullptr, 59.f);
         addChild(createLightCentered<MediumLight<WhiteLight>>(
-            mm2px(Vec(8.f, 92.f)), module, LC3::TEMP_LIGHT));
+            mm2px(Vec(8.f, 88.f)), module, LC3::TEMP_LIGHT));
+        addChild(createLightCentered<MediumLight<WhiteLight>>(
+            mm2px(Vec(8.f, 95.f)), module, LC3::HOLD_LIGHT));
 
         addPage(module, 40.64f, 1);
     }
@@ -462,6 +478,9 @@ struct LC3Widget : PageWidget {
         menu->addChild(createIndexSubmenuItem("Temp (Function button)", {"Auto", "Momentary", "Toggle"},
             [=]() { return m->temp.mode; },
             [=](int v) { m->temp.mode = v; }));
+        menu->addChild(createIndexSubmenuItem("Hold (Track left button)", {"Auto", "Momentary", "Toggle"},
+            [=]() { return m->hold.mode; },
+            [=](int v) { m->hold.mode = v; }));
         menu->addChild(new MenuSeparator);
         menu->addChild(createMenuItem("Connect to Launch Control 3", "",
             [=]() { m->selectController(); }));

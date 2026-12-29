@@ -23,7 +23,8 @@ right-click menu, or pick the DAW ports on the panel.
 | Buttons 1–8 | the page's 8 gate outputs, 10 V |
 | Page up / down | next / previous page |
 | Function | Temp: see below |
-| Track, Shift | not used |
+| Track ◀ | Hold: see below |
+| Track ▶, Shift | not used |
 
 Each row of jacks is a column of the controller: upper knob, lower knob,
 button. Pages that aren't on the controller keep their voltages, and a gate
@@ -43,6 +44,16 @@ toggle buttons of **every** page are memorized, and return when Temp ends.
 Momentary buttons aren't part of it: they follow the finger. The Function LED
 is bright while Temp is on.
 
+### Hold
+
+**Track ◀** turns Hold on: the outputs of every page stand still while you
+prepare new values, which the LEDs and the screen show. They all come out
+together when Hold ends. Momentary buttons stay live.
+
+Temp acts on the values and Hold on the outputs, so they combine. Prepare a
+variation with both on, then end Hold to bring it in and Temp to go back; or
+end Temp first, and nobody has heard a thing.
+
 ## Right-click menu
 
 On every module:
@@ -54,16 +65,17 @@ On every module:
   semitone or a cent. A knob moves onto the new grid at its next turn.
 - **Knob slew**: off, or 50 ms to 2 s for an output to glide to a new value,
   for all knobs, a row, or one. The screen and LEDs show where it is going.
-  The return from Temp is always immediate.
+  The end of Temp or Hold is always immediate.
 - **Button modes**: momentary or toggle, for all buttons or one.
 - **All 16 knobs on both poly outputs**: each carries 16 channels instead of 8.
 - **Page color**: by page number, or fixed.
 
 On LC3:
 
-- **Temp**: auto, momentary (on while held) or toggle (press for on, again for
-  off). Auto, the default, is both: a tap turns it on until the next press; if
-  a control moves while Function is held, it ends with the release.
+- **Temp**, **Hold**: each auto, momentary (on while held) or toggle (press for
+  on, again for off). Auto, the default, is both: a tap turns it on until the
+  next press; if a control moves while the button is held, it ends with the
+  release.
 - **Connect to Launch Control 3**
 
 ## Building

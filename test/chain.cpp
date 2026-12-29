@@ -99,6 +99,7 @@ static void cc(uint8_t status, int number, int value) {
 static void turn(int knob, int steps) { cc(0xBF, 77 + knob, 64 + steps); }
 static void button(int i, bool down)  { cc(0xB0, 37 + i, down ? 127 : 0); }
 static void temp(bool down)          { cc(0xB0, 66, down ? 127 : 0); }
+static void hold(bool down)           { cc(0xB0, 103, down ? 127 : 0); }
 static void tapPage(bool next)        { int n = next ? 106 : 107; cc(0xB0, n, 127); cc(0xB0, n, 0); }
 
 // ── checks ───────────────────────────────────────────────────────────────────
@@ -349,6 +350,85 @@ int main() {
     b->slew[6] = 0;
     b->dataFromJson(slews);
     check("the slew is saved", b->slew[6] == 4);
+
+    // Hold, on page 2
+    for (int i = 0; i < NUM_KNOBS; i++) {
+        b->range[i] = b->step[i] = 0;
+        b->volts[i] = 2.f;
+        b->slew[i]  = 0;
+        b->direct[i] = true;
+    }
+    b->slew[8] = 4;
+    b->momentary[5] = false;
+    b->momentary[6] = true;
+    a->volts[9] = 0.f;
+    run();
+    const int holdOff = dev.leds[103];
+    hold(true); hold(false);
+    turn(8, 30); turn(9, 10); button(5, true); button(5, false); button(6, true);
+    run();
+    check("hold: a tap latches, the outputs stand still",
+          a->hold.on && near(knob(b, 8), 2.f) && near(knob(b, 9), 2.f) && near(gate(b, 5), 0.f));
+    check("hold: a momentary button is live", near(gate(b, 6), 10.f));
+    button(6, false);
+    check("hold: screen and LED", dev.text[0] == "PAGE 2/4 HOLD" && dev.leds[103] != holdOff);
+    json_t* heldPage = b->dataToJson();
+    LC3Plus loaded;
+    loaded.dataFromJson(heldPage);
+    loaded.updateOutputs(1.f / 48000);
+    check("hold: saved and loaded, still held", near(knob(&loaded, 8), 2.f) && near(loaded.volts[8], 5.f)
+          && near(gate(&loaded, 5), 0.f));
+    tapPage(false); turn(9, 20);
+    run();
+    check("hold: other pages too", near(a->volts[9], 2.f) && near(knob(a, 9), 0.f));
+    tapPage(true);
+    hold(true);
+    run(0.06f);
+    check("hold: all come out at once, without the slew", near(knob(b, 8), 5.f)
+          && near(knob(b, 9), 3.f) && near(gate(b, 5), 10.f) && near(knob(a, 9), 2.f));
+    hold(false);
+    turn(8, -30);
+    run(0.1f);
+    check("hold: afterwards the slew is back", knob(b, 8) < 4.9f && knob(b, 8) > 3.f);
+    run(5.f);
+    hold(true); turn(8, 10);
+    run();
+    check("hold: held with movement", near(knob(b, 8), 2.f));
+    hold(false);
+    run(0.06f);
+    check("hold: ends with the release", !a->hold.on && near(knob(b, 8), 3.f));
+
+    // Temp and Hold together
+    a->temp.mode = Latch::AUTO;
+    hold(true); hold(false); temp(true); temp(false);
+    turn(8, 40);
+    run();
+    check("both: the screen", dev.text[0] == "PAGE 2/4 T+H");
+    hold(true); hold(false);
+    run(0.06f);
+    check("both: the end of Hold brings the variation", near(knob(b, 8), 7.f));
+    temp(true); temp(false);
+    run(0.06f);
+    check("both: the end of Temp goes back", near(knob(b, 8), 3.f));
+    hold(true); hold(false); temp(true); temp(false);
+    turn(8, 40);
+    temp(true); temp(false);
+    run();
+    hold(true); hold(false);
+    run();
+    check("both: Temp first, nothing came out", near(knob(b, 8), 3.f) && !a->hold.on && !a->temp.on);
+
+    // A patch from before: "hold" is what Temp was called
+    json_t* old = json_pack("{s:b, s:i}", "hold", 1, "holdMode", 2);
+    LC3 oldModule;
+    oldModule.dataFromJson(old);
+    check("an older patch: its hold is Temp", oldModule.temp.on && oldModule.temp.mode == Latch::TOGGLE
+          && !oldModule.hold.on && oldModule.hold.mode == Latch::AUTO);
+    a->temp.mode = Latch::MOMENTARY;
+    json_t* both = a->dataToJson();
+    a->hold.mode = Latch::TOGGLE;
+    a->dataFromJson(both);
+    check("the modes are saved apart", a->hold.mode == Latch::AUTO && a->temp.mode == Latch::MOMENTARY);
 
     // Poly outputs, on page 2
     engine::Output* poly = &b->outputs[PageModule::POLY_LOW_OUTPUT];

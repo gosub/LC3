@@ -94,6 +94,7 @@ struct PageEvent {
 struct ToPage {
     bool      valid;    // false = nothing received yet
     bool      temp;     // Temp is on (a level, not an edge)
+    bool      hold;     // Hold is on (likewise)
     int       index;    // the receiver's own page index
     int       active;   // the page on the controller
     PageEvent event;
@@ -159,6 +160,10 @@ struct PageModule : Module {
     float   sampledVolts[NUM_KNOBS];
     uint8_t sampledToggled;
 
+    // Hold: the outputs stand still, and smoothed with them
+    bool    held;
+    uint8_t heldToggled;
+
     // Place in the chain
     bool linked    = false;
     int  pageIndex = 0;
@@ -203,8 +208,8 @@ struct PageModule : Module {
             momentary[i] = true;
         polyAll = false;
         colorIndex = -1;
-        toggled = pressed = sampledToggled = 0;
-        sampled = false;
+        toggled = pressed = sampledToggled = heldToggled = 0;
+        sampled = held = false;
     }
 
     void onReset(const ResetEvent& e) override {
@@ -231,6 +236,11 @@ struct PageModule : Module {
         return ((momentary[i] ? pressed : toggled) >> i) & 1;
     }
 
+    // What the jack sends: under Hold, not yet what the LED shows.
+    bool outputGate(int i) const {
+        return held && !momentary[i] ? (heldToggled >> i) & 1 : gate(i);
+    }
+
     float level(int i) const {
         const VoltRange& r = VOLT_RANGES[range[i]];
         return clamp((volts[i] - r.min) / (r.max - r.min), 0.f, 1.f);
@@ -242,6 +252,14 @@ struct PageModule : Module {
         linked    = true;
         pageIndex = msg.index;
         active    = msg.active == msg.index;
+
+        if (msg.hold && !held) {
+            heldToggled = toggled;
+        } else if (!msg.hold && held) {
+            // Everything at once, whatever the slew
+            std::fill(direct, direct + NUM_KNOBS, true);
+        }
+        held = msg.hold;
 
         // Following the level rather than the edge, a page that joins the
         // chain late or was saved half way still ends up right.
@@ -297,7 +315,9 @@ struct PageModule : Module {
                 direct[i] = true;    // not to linger outside the range
             }
             const double d = volts[i] - smoothed[i];
-            if (std::fabs(d) < 1e-3) {
+            if (held) {
+                // stands still
+            } else if (std::fabs(d) < 1e-3) {
                 smoothed[i] = volts[i];
                 direct[i] = false;
             } else {
@@ -308,7 +328,7 @@ struct PageModule : Module {
         }
         for (int i = 0; i < NUM_BUTTONS; i++) {
             if (momentary[i]) toggled &= ~(1 << i);
-            outputs[BUTTON_OUTPUT + i].setVoltage(gate(i) ? GATE_VOLTAGE : 0.f);
+            outputs[BUTTON_OUTPUT + i].setVoltage(outputGate(i) ? GATE_VOLTAGE : 0.f);
         }
         updatePolyOutputs();
         if (lightDivider.process()) {
@@ -334,7 +354,7 @@ struct PageModule : Module {
             high.setVoltage((float) smoothed[highFirst + c], c);
         }
         for (int c = 0; c < NUM_BUTTONS; c++)
-            buttons.setVoltage(gate(c) ? GATE_VOLTAGE : 0.f, c);
+            buttons.setVoltage(outputGate(c) ? GATE_VOLTAGE : 0.f, c);
     }
 
     void setRgb(int light, Rgb c, float brightness) {
@@ -391,12 +411,14 @@ struct PageModule : Module {
         json_t* jSlew    = json_array();
         json_t* jVolts   = json_array();
         json_t* jSampled = json_array();
+        json_t* jHeld    = json_array();
         for (int i = 0; i < NUM_KNOBS; i++) {
             json_array_append_new(jRange,   json_integer(range[i]));
             json_array_append_new(jStep,    json_integer(KNOB_STEPS[step[i]].saved));
             json_array_append_new(jSlew,    json_integer(slew[i]));
             json_array_append_new(jVolts,   json_real(volts[i]));
             json_array_append_new(jSampled, json_real(sampledVolts[i]));
+            json_array_append_new(jHeld,    json_real(smoothed[i]));
         }
         json_t* jMomentary = json_array();
         for (int i = 0; i < NUM_BUTTONS; i++)
@@ -412,6 +434,12 @@ struct PageModule : Module {
         json_object_set_new(root, "sampled",        json_boolean(sampled));
         json_object_set_new(root, "sampledVolts",   jSampled);
         json_object_set_new(root, "sampledToggled", json_integer(sampledToggled));
+        json_object_set_new(root, "held",           json_boolean(held));
+        if (held) {
+            json_object_set_new(root, "heldVolts",   json_incref(jHeld));
+            json_object_set_new(root, "heldToggled", json_integer(heldToggled));
+        }
+        json_decref(jHeld);
         return root;
     }
 
@@ -443,6 +471,13 @@ struct PageModule : Module {
             sampled = json_boolean_value(j);
         if ((j = json_object_get(root, "sampledToggled")))
             sampledToggled = (uint8_t) json_integer_value(j);
+        if ((j = json_object_get(root, "held")))
+            held = json_boolean_value(j);
+        if ((j = json_object_get(root, "heldToggled")))
+            heldToggled = (uint8_t) json_integer_value(j);
+        for (int i = 0; held && i < NUM_KNOBS; i++)
+            if ((j = json_array_get(json_object_get(root, "heldVolts"), i)))
+                smoothed[i] = json_number_value(j);
     }
 };
 
