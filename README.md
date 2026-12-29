@@ -80,6 +80,16 @@ leaves when the module is removed or Rack closes. If the controller was
 plugged in later, or unplugged, choose *Connect to Launch Control 3* in the
 right-click menu, or pick the DAW ports on the panel.
 
+## Patches
+
+Instruments to play with the controller, in [`patches/`](patches). Each has
+its controls written inside. Open one with *File > Open*, then choose your
+device in its audio module.
+
+| Patch | What it is |
+|---|---|
+| [simple_techno](patches/simple_techno.vcv) | An 8-step bass line, an 8-voice pad and drums, on two pages. Needs [Valley](https://library.vcvrack.com/Valley) for the reverb. |
+
 ## Building
 
     make install                # RACK_DIR = the Rack SDK's folder
