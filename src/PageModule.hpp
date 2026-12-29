@@ -34,6 +34,7 @@ static const KnobStep KNOB_STEPS[] = {
     {0.f,         1000, "Fine (range / 1000)"},
     {1.f / 12,       0, "Semitone (1/12 V)"},
     {1.f / 1200,     0, "Cent (1/1200 V)"},
+    {0.001f,         0, "Ultrafine (0.001 V)"},   // last: patches save the position
 };
 static constexpr int NUM_KNOB_STEPS = sizeof(KNOB_STEPS) / sizeof(KNOB_STEPS[0]);
 

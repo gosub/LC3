@@ -284,6 +284,10 @@ int main() {
     turn(4, 1);
     run();
     check("a fine step", exact(knob(b, 4), 1.01f));
+    b->step[4] = 4;
+    turn(4, 3);
+    run();
+    check("an ultrafine step", exact(knob(b, 4), 1.013f));
     b->step[4] = 2;
     turn(4, 63); turn(4, 63);
     run();

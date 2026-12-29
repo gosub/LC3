@@ -46,8 +46,8 @@ On every module:
 - **Knob ranges**: 0–10, 0–5, 0–2, 0–1, ±1, ±2, ±5 or ±10 V, for all knobs, a
   row, or one. A knob keeps its voltage when its range changes, if it fits.
 - **Knob steps**: how far one step goes, for all knobs, a row, or one. Coarse
-  (range / 100), fine (range / 1000), or for 1 V/oct a semitone or a cent. A
-  knob moves onto the new grid at its next turn.
+  (range / 100), fine (range / 1000), ultrafine (0.001 V), or for 1 V/oct a
+  semitone or a cent. A knob moves onto the new grid at its next turn.
 - **Knob slew**: off, or 50 ms to 2 s for an output to glide to a new value,
   for all knobs, a row, or one. The screen and LEDs show where it is going.
   The return from Shift is always immediate.
