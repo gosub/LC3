@@ -87,6 +87,13 @@ right-click menu, or pick the DAW ports on the panel.
     uv run --script tools/gen_panel.py    # regenerate the panels
     python3 tools/gen_diagram.py          # regenerate the picture above
 
+GitHub builds and tests every push, for Linux, Windows and macOS (x64 and
+arm64). To release, set `version` in `plugin.json`, commit, and push the tag of
+the same name; the release appears with all four packages attached:
+
+    git tag -a v2.0.0 -m "Version 2.0.0"
+    git push origin main v2.0.0
+
 ## License
 
 GPL-3.0-or-later. Not affiliated with Novation. The panel typeface is

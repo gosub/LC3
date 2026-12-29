@@ -1,0 +1,113 @@
+# Builds and tests every push. A tag v<version> also becomes a release, with
+# the plugin for every platform attached.
+name: build
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+env:
+  RACK_SDK_VERSION: 2.6.6
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  version:
+    name: version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: The tag must be plugin.json's version
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          version="v$(jq -r .version plugin.json)"
+          if [ "$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::plugin.json says $version, the tag is $GITHUB_REF_NAME"
+            exit 1
+          fi
+
+  test:
+    name: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Libraries that libRack needs
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgl1 libx11-6 libasound2t64 libjack-jackd2-0 libpulse0
+      - name: Rack SDK
+        run: |
+          curl -fsSLo "$RUNNER_TEMP/sdk.zip" "https://vcvrack.com/downloads/Rack-SDK-$RACK_SDK_VERSION-lin-x64.zip"
+          unzip -q "$RUNNER_TEMP/sdk.zip" -d "$RUNNER_TEMP"
+      - run: make -C test check RACK_DIR="$RUNNER_TEMP/Rack-SDK"
+
+  build:
+    name: ${{ matrix.platform }}
+    needs: version
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/qno/rack-plugin-toolchain-win-linux
+      options: --user root
+    strategy:
+      matrix:
+        platform: [lin-x64, win-x64]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: |
+          export PLUGIN_DIR=$GITHUB_WORKSPACE
+          cd /home/build/rack-plugin-toolchain
+          make plugin-build-${{ matrix.platform }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.platform }}
+          path: /home/build/rack-plugin-toolchain/plugin-build/*.vcvplugin
+          if-no-files-found: error
+
+  build-mac:
+    name: mac-${{ matrix.arch }}
+    needs: version
+    runs-on: macos-latest
+    strategy:
+      matrix:
+        include:
+          - {arch: x64, target: x86_64-apple-darwin}
+          - {arch: arm64, target: arm64-apple-darwin}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rack SDK
+        run: |
+          curl -fsSLo "$RUNNER_TEMP/sdk.zip" "https://vcvrack.com/downloads/Rack-SDK-$RACK_SDK_VERSION-mac-${{ matrix.arch }}.zip"
+          unzip -q "$RUNNER_TEMP/sdk.zip" -d "$RUNNER_TEMP"
+      - name: Build
+        run: make -j3 dist RACK_DIR="$RUNNER_TEMP/Rack-SDK" CROSS_COMPILE=${{ matrix.target }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mac-${{ matrix.arch }}
+          path: dist/*.vcvplugin
+          if-no-files-found: error
+
+  release:
+    name: release
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: [test, build, build-mac]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+      - name: Four platforms, or none
+        run: ls -l artifacts; test "$(ls artifacts/*.vcvplugin | wc -l)" = 4
+      - run: gh release create "$GITHUB_REF_NAME" artifacts/*.vcvplugin --verify-tag --title "LC3 $GITHUB_REF_NAME" --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
