@@ -60,7 +60,9 @@ On every module:
 
 On LC3:
 
-- **Shift**: momentary (on while held) or toggle (press for on, again for off).
+- **Shift**: auto, momentary (on while held) or toggle (press for on, again for
+  off). Auto, the default, is both: a tap turns it on until the next press; if
+  a control moves while Shift is held, it ends with the release.
 - **Connect to Launch Control 3**
 
 ## Building

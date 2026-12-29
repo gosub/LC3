@@ -16,11 +16,16 @@ struct LC3 : PageModule {
     midi::Output     midiOutput;
 
     // Settings
-    bool shiftToggles = false;   // Shift: false = while held, true = on/off
+    // AUTO: a tap latches the hold; moving a control meanwhile makes it end
+    // with the release.
+    enum ShiftMode { AUTO, MOMENTARY, TOGGLE, NUM_SHIFT_MODES };
+    int shiftMode = AUTO;
 
     // State
     int  currentPage = 0;        // as chosen; may exceed a shortened chain
     bool shiftDown   = false;
+    bool shiftUsed   = false;    // a control moved while it was down
+    bool shiftBegan  = false;    // the hold began with the present press
     bool hold        = false;
     int  lastTouched = -1;       // 0–15 knob, 16–23 button: the screen's subject
     bool releaseAll  = false;    // owed to every page
@@ -57,7 +62,7 @@ struct LC3 : PageModule {
     void onReset(const ResetEvent& e) override {
         PageModule::onReset(e);
         currentPage  = 0;
-        shiftToggles = false;
+        shiftMode    = AUTO;
         hold         = false;
         lastTouched  = -1;
         releaseAll   = true;
@@ -228,8 +233,25 @@ struct LC3 : PageModule {
 
     void releaseControls() {
         releaseAll = true;
+        if (holdIsMomentary()) hold = false;
         shiftDown  = false;
-        if (!shiftToggles) hold = false;
+    }
+
+    // True while the finger, not a latch, is what keeps the hold on.
+    bool holdIsMomentary() const {
+        return hold && shiftDown && shiftBegan && shiftMode != TOGGLE;
+    }
+
+    void pressShift(bool down) {
+        if (down == shiftDown) return;
+        shiftDown = down;
+        if (down) {
+            shiftUsed  = false;
+            shiftBegan = !hold;
+            hold       = !hold;
+        } else if (shiftBegan && (shiftMode == MOMENTARY || (shiftMode == AUTO && shiftUsed))) {
+            hold = false;
+        }
     }
 
     PageEvent receive(const midi::Message& msg, int page, int pageCount) {
@@ -246,12 +268,16 @@ struct LC3 : PageModule {
                 knob = 8 + cc - lc3::ENCODER_ROW2;
             if (knob < 0) return none;
             lastTouched = knob;
+            shiftUsed = true;
             return {PageEvent::KNOB, (int8_t) knob, (int8_t) (value - lc3::RELATIVE_CENTER)};
         }
         if (status == lc3::CC_CH1) {
             if (cc >= lc3::BUTTON_FIRST && cc < lc3::BUTTON_FIRST + NUM_BUTTONS) {
                 int button = cc - lc3::BUTTON_FIRST;
-                if (value > 0) lastTouched = NUM_KNOBS + button;
+                if (value > 0) {
+                    lastTouched = NUM_KNOBS + button;
+                    shiftUsed = true;
+                }
                 return {value > 0 ? PageEvent::PRESS : PageEvent::RELEASE, (int8_t) button, 0};
             }
             if (value > 0 && (cc == lc3::PAGE_UP || cc == lc3::PAGE_DOWN)) {
@@ -263,9 +289,7 @@ struct LC3 : PageModule {
         }
         if (status == lc3::CC_CH7) {
             if (cc == lc3::FEATURE_SHIFT) {
-                bool down = value > 0;
-                if (shiftToggles && down && !shiftDown) hold = !hold;
-                shiftDown = down;
+                pressShift(value > 0);
             } else if (cc == lc3::FEATURE_MODE && (value == 1 || value == 2)) {
                 // Back from one of the device's custom modes
                 configureSurface();
@@ -312,7 +336,7 @@ struct LC3 : PageModule {
             msg.event = receive(m, page, pageCount);
             if (currentPage != before) page = currentPage;
         }
-        if (!shiftToggles) hold = shiftDown;
+        if (shiftMode == MOMENTARY) hold = shiftDown;   // also after a change of mode
 
         msg.valid  = true;
         msg.hold   = hold;
@@ -351,8 +375,8 @@ struct LC3 : PageModule {
         json_object_set_new(root, "midiInput",    midiInput.toJson());
         json_object_set_new(root, "midiOutput",   midiOutput.toJson());
         json_object_set_new(root, "currentPage",  json_integer(currentPage));
-        json_object_set_new(root, "shiftToggles", json_boolean(shiftToggles));
-        json_object_set_new(root, "hold",         json_boolean(hold));
+        json_object_set_new(root, "shiftMode",    json_integer(shiftMode));
+        json_object_set_new(root, "hold",         json_boolean(hold && !holdIsMomentary()));
         return root;
     }
 
@@ -364,9 +388,11 @@ struct LC3 : PageModule {
         if ((j = json_object_get(root, "currentPage")))
             currentPage = std::max(0, (int) json_integer_value(j));
         if ((j = json_object_get(root, "shiftToggles")))
-            shiftToggles = json_boolean_value(j);
-        // Saved with Shift held down: process() lets go, and every page
-        // returns to its sampled values.
+            shiftMode = json_boolean_value(j) ? TOGGLE : AUTO;   // before AUTO existed
+        if ((j = json_object_get(root, "shiftMode")))
+            shiftMode = clamp((int) json_integer_value(j), 0, NUM_SHIFT_MODES - 1);
+        // Saved with Shift held down it is off, and every page returns to its
+        // sampled values.
         if ((j = json_object_get(root, "hold")))
             hold = json_boolean_value(j);
     }
@@ -407,9 +433,9 @@ struct LC3Widget : PageWidget {
     void appendContextMenu(Menu* menu) override {
         PageWidget::appendContextMenu(menu);
         LC3* m = getModule<LC3>();
-        menu->addChild(createIndexSubmenuItem("Shift", {"Momentary", "Toggle"},
-            [=]() { return m->shiftToggles ? 1 : 0; },
-            [=](int v) { m->shiftToggles = v == 1; }));
+        menu->addChild(createIndexSubmenuItem("Shift", {"Auto", "Momentary", "Toggle"},
+            [=]() { return m->shiftMode; },
+            [=](int v) { m->shiftMode = v; }));
         menu->addChild(new MenuSeparator);
         menu->addChild(createMenuItem("Connect to Launch Control 3", "",
             [=]() { m->selectController(); }));

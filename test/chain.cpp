@@ -208,7 +208,7 @@ int main() {
           near(knob(c, 5), 0.f) && near(knob(b, 0), 1.f) && near(gate(b, 3), 0.f) && near(knob(a, 0), 2.5f));
 
     // Shift, toggle
-    a->shiftToggles = true;
+    a->shiftMode = LC3::TOGGLE;
     shift(true); shift(false); turn(0, 50);
     run();
     check("toggle: stays on after the release", near(knob(b, 0), 6.f) && a->hold);
@@ -224,8 +224,29 @@ int main() {
     run();
     check("second press returns, also after loading", near(knob(b, 0), 1.f));
 
-    // A patch saved with Shift held, momentary
-    a->shiftToggles = false;
+    // Shift, auto
+    a->shiftMode = LC3::AUTO;
+    shift(true); turn(0, 50); shift(false);
+    run();
+    check("auto: moved while held, it returns on release", !a->hold && near(knob(b, 0), 1.f));
+    shift(true); shift(false);
+    run();
+    check("auto: a tap latches", a->hold);
+    turn(0, 50);
+    run();
+    check("auto: latched, controls move", near(knob(b, 0), 6.f));
+    shift(true);
+    run();
+    check("auto: the next press returns", !a->hold && near(knob(b, 0), 1.f));
+    shift(false);
+    run();
+    check("auto: its release changes nothing", !a->hold);
+    shift(true); button(0, true); button(0, false); shift(false);
+    run();
+    check("auto: a button counts as a control", !a->hold);
+
+    // A patch saved with Shift held
+    a->shiftMode = LC3::MOMENTARY;
     shift(true); turn(0, 50);
     run();
     LC3Plus* d = new LC3Plus;
