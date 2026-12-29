@@ -325,6 +325,39 @@ int main() {
     b->dataFromJson(slews);
     check("the slew is saved", b->slew[6] == 4);
 
+    // Poly outputs, on page 2
+    engine::Output* poly = &b->outputs[PageModule::POLY_LOW_OUTPUT];
+    for (int i = 0; i < 3; i++) poly[i].channels = 1;   // as if patched
+    for (int i = 0; i < NUM_KNOBS; i++) {
+        b->range[i] = 0;
+        b->slew[i]  = 0;
+        b->volts[i] = i * 0.5f;
+    }
+    button(6, true);
+    run();
+    auto carries = [&](int out, int channels, int first) {
+        bool ok = poly[out].getChannels() == channels;
+        for (int i = 0; i < channels; i++)
+            ok = ok && near(poly[out].getVoltage(i), (first + i) * 0.5f);
+        return ok;
+    };
+    check("poly: knobs 1-8 and 9-16", carries(0, 8, 0) && carries(1, 8, 8));
+    bool gates = poly[2].getChannels() == 8;
+    for (int i = 0; i < 8; i++)
+        gates = gates && near(poly[2].getVoltage(i), gate(b, i));
+    check("poly: the buttons", gates && near(poly[2].getVoltage(6), 10.f));
+    button(6, false);
+    b->polyAll = true;
+    run();
+    check("poly: all 16 on both", carries(0, 16, 0) && carries(1, 16, 0));
+    json_t* polyJson = b->dataToJson();
+    b->polyAll = false;
+    b->dataFromJson(polyJson);
+    check("poly: the option is saved", b->polyAll);
+    b->polyAll = false;
+    run();
+    check("poly: back to 8", carries(0, 8, 0) && carries(1, 8, 8));
+
     // Controller
     dev.leds.clear();
     cc(0xB6, 30, 2);

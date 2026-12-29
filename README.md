@@ -29,6 +29,9 @@ Each row of jacks is a column of the controller: upper knob, lower knob,
 button. Pages that aren't on the controller keep their voltages, and a gate
 held while the page changes ends when the button is released.
 
+The bottom row has the same signals as polyphonic cables: knobs 1–8, knobs
+9–16, and buttons 1–8.
+
 Each page has its color, on the controller's LEDs and on the panel: an LED is
 as bright as its knob is high, and never quite dark. The small screen shows
 the page and the last control touched.
@@ -52,6 +55,7 @@ On every module:
   for all knobs, a row, or one. The screen and LEDs show where it is going.
   The return from Shift is always immediate.
 - **Button modes**: momentary or toggle, for all buttons or one.
+- **All 16 knobs on both poly outputs**: each carries 16 channels instead of 8.
 - **Page color**: by page number, or fixed.
 
 On LC3:

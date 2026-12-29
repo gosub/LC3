@@ -117,12 +117,15 @@ struct ToHost {
 // One page of controls: what LC3 and LC3+ have in common.
 //
 // Threads: menus run on the UI thread and only write single scalars (range,
-// step, slew, momentary, color); process() reconciles the rest of the state with them.
+// step, slew, momentary, poly, color); process() reconciles the rest of the state with them.
 
 struct PageModule : Module {
     enum OutputIds {
         ENUMS(KNOB_OUTPUT, NUM_KNOBS),
         ENUMS(BUTTON_OUTPUT, NUM_BUTTONS),
+        POLY_LOW_OUTPUT,       // knobs 1-8, or all 16
+        POLY_HIGH_OUTPUT,      // knobs 9-16, or all 16
+        POLY_BUTTON_OUTPUT,
         NUM_OUTPUTS
     };
     enum LightIds {
@@ -139,6 +142,7 @@ struct PageModule : Module {
     int  step[NUM_KNOBS];
     int  slew[NUM_KNOBS];
     bool momentary[NUM_BUTTONS];
+    bool polyAll;                  // all 16 knobs on both poly outputs
     int  colorIndex;               // -1 = by page number
 
     // State
@@ -182,6 +186,9 @@ struct PageModule : Module {
             configOutput(KNOB_OUTPUT + i, string::f("Knob %d", i + 1));
         for (int i = 0; i < NUM_BUTTONS; i++)
             configOutput(BUTTON_OUTPUT + i, string::f("Button %d", i + 1));
+        configOutput(POLY_LOW_OUTPUT, "Knobs 1–8 (poly)");
+        configOutput(POLY_HIGH_OUTPUT, "Knobs 9–16 (poly)");
+        configOutput(POLY_BUTTON_OUTPUT, "Buttons 1–8 (poly)");
     }
 
     void resetPage() {
@@ -193,6 +200,7 @@ struct PageModule : Module {
         }
         for (int i = 0; i < NUM_BUTTONS; i++)
             momentary[i] = true;
+        polyAll = false;
         colorIndex = -1;
         toggled = pressed = sampledToggled = 0;
         sampled = false;
@@ -301,6 +309,7 @@ struct PageModule : Module {
             if (momentary[i]) toggled &= ~(1 << i);
             outputs[BUTTON_OUTPUT + i].setVoltage(gate(i) ? GATE_VOLTAGE : 0.f);
         }
+        updatePolyOutputs();
         if (lightDivider.process()) {
             const Rgb c = color();
             for (int i = 0; i < NUM_KNOBS; i++)
@@ -308,6 +317,23 @@ struct PageModule : Module {
             for (int i = 0; i < NUM_BUTTONS; i++)
                 setRgb(BUTTON_LIGHT + i * 3, c, ledBrightness(gate(i) ? 1.f : 0.f));
         }
+    }
+
+    void updatePolyOutputs() {
+        const int channels = polyAll ? NUM_KNOBS : NUM_KNOBS / 2;
+        const int highFirst = polyAll ? 0 : NUM_KNOBS / 2;
+        Output& low     = outputs[POLY_LOW_OUTPUT];
+        Output& high    = outputs[POLY_HIGH_OUTPUT];
+        Output& buttons = outputs[POLY_BUTTON_OUTPUT];
+        low.setChannels(channels);
+        high.setChannels(channels);
+        buttons.setChannels(NUM_BUTTONS);
+        for (int c = 0; c < channels; c++) {
+            low.setVoltage((float) smoothed[c], c);
+            high.setVoltage((float) smoothed[highFirst + c], c);
+        }
+        for (int c = 0; c < NUM_BUTTONS; c++)
+            buttons.setVoltage(gate(c) ? GATE_VOLTAGE : 0.f, c);
     }
 
     void setRgb(int light, Rgb c, float brightness) {
@@ -380,6 +406,7 @@ struct PageModule : Module {
         json_object_set_new(root, "volts",          jVolts);
         json_object_set_new(root, "momentary",      jMomentary);
         json_object_set_new(root, "toggled",        json_integer(toggled));
+        json_object_set_new(root, "polyAll",        json_boolean(polyAll));
         json_object_set_new(root, "color",          json_integer(colorIndex));
         json_object_set_new(root, "sampled",        json_boolean(sampled));
         json_object_set_new(root, "sampledVolts",   jSampled);
@@ -406,6 +433,8 @@ struct PageModule : Module {
                 momentary[i] = json_boolean_value(j);
         if ((j = json_object_get(root, "toggled")))
             toggled = (uint8_t) json_integer_value(j);
+        if ((j = json_object_get(root, "polyAll")))
+            polyAll = json_boolean_value(j);
         if ((j = json_object_get(root, "color")))
             colorIndex = clamp((int) json_integer_value(j), -1, NUM_PAGE_COLORS - 1);
         if ((j = json_object_get(root, "sampled")))
@@ -454,7 +483,8 @@ struct PageWidget : ModuleWidget {
     // Same numbers as tools/gen_panel.py. One row per column of the
     // controller: upper knob, lower knob, button.
     static constexpr float COL0 = 8.32f, COL_PITCH = 12.f;
-    static constexpr float ROW0 = 31.f, ROW_PITCH = 11.f;
+    static constexpr float ROW0 = 30.f, ROW_PITCH = 10.2f;
+    static constexpr float POLY_ROW = 116.8f;
 
     void addScrews() {
         float right = box.size.x - 2 * RACK_GRID_WIDTH;
@@ -478,6 +508,10 @@ struct PageWidget : ModuleWidget {
         for (int i = 0; i < NUM_BUTTONS; i++)
             addJack(module, x0, 2, i, PageModule::BUTTON_OUTPUT + i,
                     PageModule::BUTTON_LIGHT + i * 3);
+        for (int i = 0; i < 3; i++)
+            addOutput(createOutputCentered<PJ301MPort>(
+                mm2px(Vec(x0 + COL0 + COL_PITCH * i, POLY_ROW)), module,
+                PageModule::POLY_LOW_OUTPUT + i));
     }
 
     void addJack(PageModule* module, float x0, int col, int row, int output, int light) {
@@ -501,6 +535,8 @@ struct PageWidget : ModuleWidget {
             for (int i = 0; i < NUM_BUTTONS; i++)
                 appendModeMenu(sub, string::f("Button %d", i + 1), m, i, i + 1);
         }));
+
+        menu->addChild(createBoolPtrMenuItem("All 16 knobs on both poly outputs", "", &m->polyAll));
 
         std::vector<std::string> colors = {"By page number"};
         for (const PageColor& c : PAGE_COLORS) colors.push_back(c.name);
