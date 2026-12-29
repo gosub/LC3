@@ -457,23 +457,8 @@ struct PageWidget : ModuleWidget {
         PageModule* m = getModule<PageModule>();
         menu->addChild(new MenuSeparator);
 
-        menu->addChild(createSubmenuItem("Knob ranges", "", [=](Menu* sub) {
-            appendRangeMenu(sub, "All knobs", m, 0, NUM_KNOBS);
-            appendRangeMenu(sub, "Upper row (1–8)", m, 0, 8);
-            appendRangeMenu(sub, "Lower row (9–16)", m, 8, 16);
-            sub->addChild(new MenuSeparator);
-            for (int i = 0; i < NUM_KNOBS; i++)
-                appendRangeMenu(sub, string::f("Knob %d", i + 1), m, i, i + 1);
-        }));
-
-        menu->addChild(createSubmenuItem("Knob steps", "", [=](Menu* sub) {
-            appendStepMenu(sub, "All knobs", m, 0, NUM_KNOBS);
-            appendStepMenu(sub, "Upper row (1–8)", m, 0, 8);
-            appendStepMenu(sub, "Lower row (9–16)", m, 8, 16);
-            sub->addChild(new MenuSeparator);
-            for (int i = 0; i < NUM_KNOBS; i++)
-                appendStepMenu(sub, string::f("Knob %d", i + 1), m, i, i + 1);
-        }));
+        appendKnobMenu(menu, "Knob ranges", m->range, labels(VOLT_RANGES));
+        appendKnobMenu(menu, "Knob steps", m->step, labels(KNOB_STEPS));
 
         menu->addChild(createSubmenuItem("Button modes", "", [=](Menu* sub) {
             appendModeMenu(sub, "All buttons", m, 0, NUM_BUTTONS);
@@ -489,34 +474,40 @@ struct PageWidget : ModuleWidget {
             [=](int v) { m->colorIndex = v - 1; }));
     }
 
-    // Setting of knobs first..last-1; the right text is empty when they differ.
-    static void appendRangeMenu(Menu* menu, std::string label, PageModule* m, int first, int last) {
-        auto common = [=]() {
-            for (int i = first; i < last; i++)
-                if (m->range[i] != m->range[first]) return -1;
-            return m->range[first];
-        };
-        int c = common();
-        menu->addChild(createSubmenuItem(label, c < 0 ? "" : VOLT_RANGES[c].label, [=](Menu* sub) {
-            for (int r = 0; r < NUM_VOLT_RANGES; r++)
-                sub->addChild(createCheckMenuItem(VOLT_RANGES[r].label, "",
-                    [=]() { return common() == r; },
-                    [=]() { for (int i = first; i < last; i++) m->range[i] = r; }));
+    template <typename T, size_t N>
+    static std::vector<std::string> labels(const T (&options)[N]) {
+        std::vector<std::string> v;
+        for (const T& o : options) v.push_back(o.label);
+        return v;
+    }
+
+    // A setting that every knob has: for all of them, a row, or one.
+    static void appendKnobMenu(Menu* menu, std::string title, int* setting,
+                               std::vector<std::string> options) {
+        menu->addChild(createSubmenuItem(title, "", [=](Menu* sub) {
+            appendKnobItem(sub, "All knobs", setting, options, 0, NUM_KNOBS);
+            appendKnobItem(sub, "Upper row (1–8)", setting, options, 0, 8);
+            appendKnobItem(sub, "Lower row (9–16)", setting, options, 8, 16);
+            sub->addChild(new MenuSeparator);
+            for (int i = 0; i < NUM_KNOBS; i++)
+                appendKnobItem(sub, string::f("Knob %d", i + 1), setting, options, i, i + 1);
         }));
     }
 
-    static void appendStepMenu(Menu* menu, std::string label, PageModule* m, int first, int last) {
+    // Setting of knobs first..last-1; the right text is empty when they differ.
+    static void appendKnobItem(Menu* menu, std::string label, int* setting,
+                               std::vector<std::string> options, int first, int last) {
         auto common = [=]() {
             for (int i = first; i < last; i++)
-                if (m->step[i] != m->step[first]) return -1;
-            return m->step[first];
+                if (setting[i] != setting[first]) return -1;
+            return setting[first];
         };
         int c = common();
-        menu->addChild(createSubmenuItem(label, c < 0 ? "" : KNOB_STEPS[c].label, [=](Menu* sub) {
-            for (int s = 0; s < NUM_KNOB_STEPS; s++)
-                sub->addChild(createCheckMenuItem(KNOB_STEPS[s].label, "",
-                    [=]() { return common() == s; },
-                    [=]() { for (int i = first; i < last; i++) m->step[i] = s; }));
+        menu->addChild(createSubmenuItem(label, c < 0 ? "" : options[c], [=](Menu* sub) {
+            for (int o = 0; o < (int) options.size(); o++)
+                sub->addChild(createCheckMenuItem(options[o], "",
+                    [=]() { return common() == o; },
+                    [=]() { for (int i = first; i < last; i++) setting[i] = o; }));
         }));
     }
 
