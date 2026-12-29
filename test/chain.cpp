@@ -154,7 +154,7 @@ int main() {
     run();
     check("knob 1 at 2.5 V", near(knob(a, 0), 2.5f));
     check("knob 16 adds its steps", near(knob(a, 15), 1.f));
-    check("the screen shows the knob", dev.text[1] == "KNOB 16  1.000 V");
+    check("the screen shows the knob", dev.text[1] == "KNB16 1.000V");
     check("other pages stay", near(knob(b, 0), 0.f));
     turn(1, 63); turn(1, 63);
     run();
@@ -305,7 +305,7 @@ int main() {
     turn(6, 50); turn(6, 50);
     run(0.4f);
     check("a slew is under way", knob(b, 6) > 5.5f && knob(b, 6) < 7.f);
-    check("the screen shows the target", dev.text[1] == "KNOB 7  10.000 V");
+    check("the screen shows the target", dev.text[1] == "KNB7 10.00V");
     run(1.6f);
     check("nearly there after its time", knob(b, 6) > 9.9f && knob(b, 6) < 10.f);
     run(2.f);
