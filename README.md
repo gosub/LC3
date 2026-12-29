@@ -22,7 +22,7 @@ right-click menu, or pick the DAW ports on the panel.
 | Knobs 1–16 | the page's 16 CV outputs; the step size is a setting |
 | Buttons 1–8 | the page's 8 gate outputs, 10 V |
 | Page up / down | next / previous page |
-| Function | hold: see below |
+| Function | Temp: see below |
 | Track, Shift | not used |
 
 Each row of jacks is a column of the controller: upper knob, lower knob,
@@ -36,12 +36,12 @@ Each page has its color, on the controller's LEDs and on the panel: an LED is
 as bright as its knob is high, and never quite dark. The small screen shows
 the page and the last control touched.
 
-### Hold
+### Temp
 
-Turning the hold on, with **Function**, memorizes the knobs and toggle buttons
-of **every** page; turning it off brings them back. In between, play freely.
+**Function** turns Temp on: from then, changes are temporary. The knobs and
+toggle buttons of **every** page are memorized, and return when Temp ends.
 Momentary buttons aren't part of it: they follow the finger. The Function LED
-is bright while the hold is on.
+is bright while Temp is on.
 
 ## Right-click menu
 
@@ -54,14 +54,14 @@ On every module:
   semitone or a cent. A knob moves onto the new grid at its next turn.
 - **Knob slew**: off, or 50 ms to 2 s for an output to glide to a new value,
   for all knobs, a row, or one. The screen and LEDs show where it is going.
-  The return from a hold is always immediate.
+  The return from Temp is always immediate.
 - **Button modes**: momentary or toggle, for all buttons or one.
 - **All 16 knobs on both poly outputs**: each carries 16 channels instead of 8.
 - **Page color**: by page number, or fixed.
 
 On LC3:
 
-- **Hold**: auto, momentary (on while held) or toggle (press for on, again for
+- **Temp**: auto, momentary (on while held) or toggle (press for on, again for
   off). Auto, the default, is both: a tap turns it on until the next press; if
   a control moves while Function is held, it ends with the release.
 - **Connect to Launch Control 3**

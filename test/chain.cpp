@@ -98,7 +98,7 @@ static void cc(uint8_t status, int number, int value) {
 }
 static void turn(int knob, int steps) { cc(0xBF, 77 + knob, 64 + steps); }
 static void button(int i, bool down)  { cc(0xB0, 37 + i, down ? 127 : 0); }
-static void hold(bool down)          { cc(0xB0, 66, down ? 127 : 0); }
+static void temp(bool down)          { cc(0xB0, 66, down ? 127 : 0); }
 static void tapPage(bool next)        { int n = next ? 106 : 107; cc(0xB0, n, 127); cc(0xB0, n, 0); }
 
 // ── checks ───────────────────────────────────────────────────────────────────
@@ -196,25 +196,25 @@ int main() {
     run();
     check("the last page is the end", dev.text[0] == "PAGE 3/3" && dev.leds[106] == 0);
 
-    // Hold, momentary
+    // Temp, momentary
     b->momentary[3] = false;
-    hold(true); turn(5, 20); tapPage(false); turn(0, 30); button(3, true); button(3, false);
+    temp(true); turn(5, 20); tapPage(false); turn(0, 30); button(3, true); button(3, false);
     run();
     check("Function held: controls still move", near(knob(c, 5), 2.f) && near(knob(b, 0), 4.f) && near(gate(b, 3), 10.f));
-    check("the screen says so", dev.text[0] == "PAGE 2/3 HOLD");
+    check("the screen says so", dev.text[0] == "PAGE 2/3 TEMP");
     const int functionOn = dev.leds[66];
-    hold(false);
+    temp(false);
     run();
     check("Function released: every page returns",
           near(knob(c, 5), 0.f) && near(knob(b, 0), 1.f) && near(gate(b, 3), 0.f) && near(knob(a, 0), 2.5f));
 
     check("the Function LED is dimmer again", dev.leds[66] != 0 && dev.leds[66] != functionOn);
 
-    // Hold, toggle
-    a->holdMode = LC3::TOGGLE;
-    hold(true); hold(false); turn(0, 50);
+    // Temp, toggle
+    a->temp.mode = Latch::TOGGLE;
+    temp(true); temp(false); turn(0, 50);
     run();
-    check("toggle: stays on after the release", near(knob(b, 0), 6.f) && a->hold);
+    check("toggle: stays on after the release", near(knob(b, 0), 6.f) && a->temp.on);
     // Save and load in this state
     json_t* ja = a->dataToJson();
     json_t* jb = b->dataToJson();
@@ -223,39 +223,39 @@ int main() {
     json_t* ja2 = a->dataToJson();
     json_t* jb2 = b->dataToJson();
     check("saved data survives a round trip", json_equal(ja, ja2) && json_equal(jb, jb2));
-    hold(true); hold(false);
+    temp(true); temp(false);
     run();
     check("second press returns, also after loading", near(knob(b, 0), 1.f));
 
-    // Hold, auto
-    a->holdMode = LC3::AUTO;
-    hold(true); turn(0, 50); hold(false);
+    // Temp, auto
+    a->temp.mode = Latch::AUTO;
+    temp(true); turn(0, 50); temp(false);
     run();
-    check("auto: moved while held, it returns on release", !a->hold && near(knob(b, 0), 1.f));
-    hold(true); hold(false);
+    check("auto: moved while held, it returns on release", !a->temp.on && near(knob(b, 0), 1.f));
+    temp(true); temp(false);
     run();
-    check("auto: a tap latches", a->hold);
+    check("auto: a tap latches", a->temp.on);
     turn(0, 50);
     run();
     check("auto: latched, controls move", near(knob(b, 0), 6.f));
-    hold(true);
+    temp(true);
     run();
-    check("auto: the next press returns", !a->hold && near(knob(b, 0), 1.f));
-    hold(false);
+    check("auto: the next press returns", !a->temp.on && near(knob(b, 0), 1.f));
+    temp(false);
     run();
-    check("auto: its release changes nothing", !a->hold);
-    hold(true); button(0, true); button(0, false); hold(false);
+    check("auto: its release changes nothing", !a->temp.on);
+    temp(true); button(0, true); button(0, false); temp(false);
     run();
-    check("auto: a button counts as a control", !a->hold);
+    check("auto: a button counts as a control", !a->temp.on);
 
     // A patch saved with Function held
-    a->holdMode = LC3::MOMENTARY;
-    hold(true); turn(0, 50);
+    a->temp.mode = Latch::MOMENTARY;
+    temp(true); turn(0, 50);
     run();
     LC3Plus* d = new LC3Plus;
     json_t* held = b->dataToJson();
     d->dataFromJson(held);
-    hold(false);
+    temp(false);
     run();
     APP->engine->addModule(d);
     join(c, d);
@@ -326,7 +326,7 @@ int main() {
     b->range[6] = 0; b->step[6] = 0; b->slew[6] = 4;   // 2 s
     b->volts[6] = 0.f;
     run();
-    hold(true);                 // momentary: sampled at 0 V
+    temp(true);                 // momentary: sampled at 0 V
     turn(6, 50); turn(6, 50);
     run(0.4f);
     check("a slew is under way", knob(b, 6) > 5.5f && knob(b, 6) < 7.f);
@@ -335,9 +335,9 @@ int main() {
     check("nearly there after its time", knob(b, 6) > 9.9f && knob(b, 6) < 10.f);
     run(2.f);
     check("and it arrives exactly", knob(b, 6) == 10.f);
-    hold(false);
+    temp(false);
     run(0.06f);
-    check("The hold returns without the slew", knob(b, 6) == 0.f);
+    check("Temp returns without the slew", knob(b, 6) == 0.f);
     turn(6, 50);
     run(0.1f);
     check("the next turn slews again", knob(b, 6) > 0.5f && knob(b, 6) < 2.f);

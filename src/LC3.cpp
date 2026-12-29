@@ -3,12 +3,64 @@
 #include <app/MidiDisplay.hpp>
 #include <atomic>
 
+// A mode that a button turns on and off.
+// AUTO: a tap latches it; moving a control meanwhile makes it end with the
+// release.
+struct Latch {
+    enum Mode { AUTO, MOMENTARY, TOGGLE, NUM_MODES };
+    int  mode = AUTO;
+    bool on   = false;
+    bool down = false;
+    bool used  = false;    // a control moved while the button was down
+    bool began = false;    // turned on by the present press
+
+    // True while the finger, not a latch, is what keeps it on.
+    bool isMomentary() const { return on && down && began && mode != TOGGLE; }
+
+    void press(bool nowDown) {
+        if (nowDown == down) return;
+        down = nowDown;
+        if (down) {
+            used  = false;
+            began = !on;
+            on    = !on;
+        } else if (began && (mode == MOMENTARY || (mode == AUTO && used))) {
+            on = false;
+        }
+    }
+
+    // The button is gone, or its release went unseen.
+    void letGo() {
+        if (isMomentary()) on = false;
+        down = false;
+    }
+
+    // Every frame, for a change of mode.
+    void update() {
+        if (mode == MOMENTARY) on = down;
+    }
+
+    // Saved while the button is down, it comes back off.
+    void toJson(json_t* root, const char* onKey, const char* modeKey) const {
+        json_object_set_new(root, onKey,   json_boolean(on && !isMomentary()));
+        json_object_set_new(root, modeKey, json_integer(mode));
+    }
+
+    void fromJson(json_t* root, const char* onKey, const char* modeKey) {
+        json_t* j;
+        if ((j = json_object_get(root, onKey)))
+            on = json_boolean_value(j);
+        if ((j = json_object_get(root, modeKey)))
+            mode = clamp((int) json_integer_value(j), 0, NUM_MODES - 1);
+    }
+};
+
 // The controller's connection, and page 1. Reads the device's DAW port,
-// passes events and the hold along the chain, and shows the active
+// passes events and the modes along the chain, and shows the active
 // page on the LEDs and the small screen.
 struct LC3 : PageModule {
     enum LightIds {
-        HOLD_LIGHT = NUM_PAGE_LIGHTS,
+        TEMP_LIGHT = NUM_PAGE_LIGHTS,
         NUM_LIGHTS
     };
 
@@ -16,17 +68,10 @@ struct LC3 : PageModule {
     midi::Output     midiOutput;
 
     // Settings
-    // AUTO: a tap latches the hold; moving a control meanwhile makes it end
-    // with the release.
-    enum HoldMode { AUTO, MOMENTARY, TOGGLE, NUM_HOLD_MODES };
-    int holdMode = AUTO;
+    Latch temp;                  // Function: changes are temporary
 
     // State
     int  currentPage = 0;        // as chosen; may exceed a shortened chain
-    bool holdDown   = false;
-    bool holdUsed   = false;    // a control moved while it was down
-    bool holdBegan  = false;    // the hold began with the present press
-    bool hold        = false;
     int  lastTouched = -1;       // 0–15 knob, 16–23 button: the screen's subject
     bool releaseAll  = false;    // owed to every page
 
@@ -45,7 +90,7 @@ struct LC3 : PageModule {
     LC3() {
         config(0, 0, NUM_OUTPUTS, NUM_LIGHTS);
         configPageOutputs();
-        configLight(HOLD_LIGHT, "Hold: controls return to their earlier values");
+        configLight(TEMP_LIGHT, "Temp: changes go back when it ends");
         linked = active = true;
         forgetSent();
     }
@@ -62,8 +107,7 @@ struct LC3 : PageModule {
     void onReset(const ResetEvent& e) override {
         PageModule::onReset(e);
         currentPage  = 0;
-        holdMode    = AUTO;
-        hold         = false;
+        temp         = Latch();
         lastTouched  = -1;
         releaseAll   = true;
         if (midiInput.getDeviceId() < 0 && midiOutput.getDeviceId() < 0)
@@ -174,7 +218,7 @@ struct LC3 : PageModule {
         return NAV[led - NUM_BUTTONS];
     }
 
-    static int32_t ledColor(const PageView& v, int led, int pageCount, bool hold) {
+    static int32_t ledColor(const PageView& v, int led, int pageCount, bool temp) {
         float b = 0.f;
         if (led < NUM_KNOBS)
             b = ledBrightness(v.levels[led]);
@@ -184,8 +228,8 @@ struct LC3 : PageModule {
             b = v.page + 1 < pageCount ? 0.5f : 0.f;
         else if (led == NUM_KNOBS + NUM_BUTTONS + 1)   // Page down: a page before
             b = v.page > 0 ? 0.5f : 0.f;
-        else if (led == NUM_LEDS - 1)                  // Function: the hold
-            b = hold ? 1.f : 0.1f;
+        else if (led == NUM_LEDS - 1)                  // Function: Temp
+            b = temp ? 1.f : 0.1f;
         // Track is reserved, and dark
         auto channel = [=](uint8_t c) { return (int32_t) std::round(c * b * 127.f / 255.f); };
         return channel(v.color.r) << 16 | channel(v.color.g) << 8 | channel(v.color.b);
@@ -197,7 +241,7 @@ struct LC3 : PageModule {
         for (int n = 0; n < NUM_LEDS && budget > 0; n++) {
             int led = nextLed;
             nextLed = (nextLed + 1) % NUM_LEDS;
-            int32_t c = ledColor(v, led, pageCount, hold);
+            int32_t c = ledColor(v, led, pageCount, temp.on);
             if (c == sentLeds[led]) continue;
             sentLeds[led] = c;
             sendSysex({lc3::CMD_LED, lc3::CMD_LED_RGB, ledControl(led),
@@ -209,7 +253,7 @@ struct LC3 : PageModule {
     void sendText(const PageView& v, int pageCount) {
         char title[sizeof sentTitle], line[sizeof sentLine];
         std::snprintf(title, sizeof title, "PAGE %d/%d%s", v.page + 1, pageCount,
-                      hold ? " HOLD" : "");
+                      temp.on ? " TEMP" : "");
         if (lastTouched < 0)
             line[0] = 0;
         else if (lastTouched < NUM_KNOBS)
@@ -235,25 +279,7 @@ struct LC3 : PageModule {
 
     void releaseControls() {
         releaseAll = true;
-        if (holdIsMomentary()) hold = false;
-        holdDown  = false;
-    }
-
-    // True while the finger, not a latch, is what keeps the hold on.
-    bool holdIsMomentary() const {
-        return hold && holdDown && holdBegan && holdMode != TOGGLE;
-    }
-
-    void pressHold(bool down) {
-        if (down == holdDown) return;
-        holdDown = down;
-        if (down) {
-            holdUsed  = false;
-            holdBegan = !hold;
-            hold       = !hold;
-        } else if (holdBegan && (holdMode == MOMENTARY || (holdMode == AUTO && holdUsed))) {
-            hold = false;
-        }
+        temp.letGo();
     }
 
     PageEvent receive(const midi::Message& msg, int page, int pageCount) {
@@ -270,7 +296,7 @@ struct LC3 : PageModule {
                 knob = 8 + cc - lc3::ENCODER_ROW2;
             if (knob < 0) return none;
             lastTouched = knob;
-            holdUsed = true;
+            temp.used = true;
             return {PageEvent::KNOB, (int8_t) knob, (int8_t) (value - lc3::RELATIVE_CENTER)};
         }
         if (status == lc3::CC_CH1) {
@@ -278,11 +304,11 @@ struct LC3 : PageModule {
                 int button = cc - lc3::BUTTON_FIRST;
                 if (value > 0) {
                     lastTouched = NUM_KNOBS + button;
-                    holdUsed = true;
+                    temp.used = true;
                 }
                 return {value > 0 ? PageEvent::PRESS : PageEvent::RELEASE, (int8_t) button, 0};
             }
-            if (cc == lc3::FUNCTION) pressHold(value > 0);
+            if (cc == lc3::FUNCTION) temp.press(value > 0);
             if (value > 0 && (cc == lc3::PAGE_UP || cc == lc3::PAGE_DOWN)) {
                 int to = clamp(page + (cc == lc3::PAGE_UP ? 1 : -1), 0, pageCount - 1);
                 if (to != page) lastTouched = -1;
@@ -337,16 +363,16 @@ struct LC3 : PageModule {
             msg.event = receive(m, page, pageCount);
             if (currentPage != before) page = currentPage;
         }
-        if (holdMode == MOMENTARY) hold = holdDown;   // also after a change of mode
+        temp.update();
 
         msg.valid  = true;
-        msg.hold   = hold;
+        msg.temp   = temp.on;
         msg.index  = 0;
         msg.active = page;
         applyMessage(msg);
         forwardRight(msg);
         updateOutputs(args.sampleTime);
-        lights[HOLD_LIGHT].setBrightness(hold ? 1.f : 0.f);
+        lights[TEMP_LIGHT].setBrightness(temp.on ? 1.f : 0.f);
 
         if (inDawMode) {
             bool ledsDue = ledTimer.process(args.sampleTime) >= 1e-3f;
@@ -376,8 +402,7 @@ struct LC3 : PageModule {
         json_object_set_new(root, "midiInput",    midiInput.toJson());
         json_object_set_new(root, "midiOutput",   midiOutput.toJson());
         json_object_set_new(root, "currentPage",  json_integer(currentPage));
-        json_object_set_new(root, "holdMode",    json_integer(holdMode));
-        json_object_set_new(root, "hold",         json_boolean(hold && !holdIsMomentary()));
+        temp.toJson(root, "temp", "tempMode");
         return root;
     }
 
@@ -388,14 +413,14 @@ struct LC3 : PageModule {
         if ((j = json_object_get(root, "midiOutput"))) midiOutput.fromJson(j);
         if ((j = json_object_get(root, "currentPage")))
             currentPage = std::max(0, (int) json_integer_value(j));
-        if ((j = json_object_get(root, "shiftToggles")))
-            holdMode = json_boolean_value(j) ? TOGGLE : AUTO;   // before AUTO existed
-        if ((j = json_object_get(root, "holdMode")))
-            holdMode = clamp((int) json_integer_value(j), 0, NUM_HOLD_MODES - 1);
-        // Saved with Function held down it is off, and every page returns to its
-        // sampled values.
-        if ((j = json_object_get(root, "hold")))
-            hold = json_boolean_value(j);
+        if (json_object_get(root, "tempMode")) {
+            temp.fromJson(root, "temp", "tempMode");
+        } else {
+            // Patches from when Temp was called hold, and Shift before that
+            if ((j = json_object_get(root, "shiftToggles")))
+                temp.mode = json_boolean_value(j) ? Latch::TOGGLE : Latch::AUTO;
+            temp.fromJson(root, "hold", "holdMode");
+        }
     }
 };
 
@@ -419,7 +444,7 @@ struct LC3Widget : PageWidget {
         addPort(module ? &module->midiInput : nullptr, 31.f);
         addPort(module ? &module->midiOutput : nullptr, 59.f);
         addChild(createLightCentered<MediumLight<WhiteLight>>(
-            mm2px(Vec(8.f, 92.f)), module, LC3::HOLD_LIGHT));
+            mm2px(Vec(8.f, 92.f)), module, LC3::TEMP_LIGHT));
 
         addPage(module, 40.64f, 1);
     }
@@ -434,9 +459,9 @@ struct LC3Widget : PageWidget {
     void appendContextMenu(Menu* menu) override {
         PageWidget::appendContextMenu(menu);
         LC3* m = getModule<LC3>();
-        menu->addChild(createIndexSubmenuItem("Hold (Function button)", {"Auto", "Momentary", "Toggle"},
-            [=]() { return m->holdMode; },
-            [=](int v) { m->holdMode = v; }));
+        menu->addChild(createIndexSubmenuItem("Temp (Function button)", {"Auto", "Momentary", "Toggle"},
+            [=]() { return m->temp.mode; },
+            [=](int v) { m->temp.mode = v; }));
         menu->addChild(new MenuSeparator);
         menu->addChild(createMenuItem("Connect to Launch Control 3", "",
             [=]() { m->selectController(); }));
