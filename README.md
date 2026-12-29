@@ -1,0 +1,65 @@
+# LC3
+
+A VCV Rack plugin that turns a **Novation Launch Control 3** into pages of
+knobs and buttons: 16 CVs and 8 gates per page.
+
+- **LC3** connects to the controller and is page 1.
+- **LC3+** is one more page. Attach it to the right of LC3, or of another
+  LC3+, as many as you like.
+
+## Connecting
+
+LC3 finds the controller by itself when it is added to a patch. It uses the
+**DAW** port, not the MIDI one, and puts the device in DAW mode, which it
+leaves when the module is removed or Rack closes. If the controller was
+plugged in later, or unplugged, choose *Connect to Launch Control 3* in the
+right-click menu, or pick the DAW ports on the panel.
+
+## Controls
+
+| Controller | What it does |
+|---|---|
+| Knobs 1–16 | the page's 16 CV outputs, 100 steps over the range |
+| Buttons 1–8 | the page's 8 gate outputs, 10 V |
+| Page up / down | previous / next page |
+| Shift | hold: see below |
+| Track, Function | not used yet |
+
+Each row of jacks is a column of the controller: upper knob, lower knob,
+button. Pages that aren't on the controller keep their voltages, and a gate
+held while the page changes ends when the button is released.
+
+Each page has its color, on the controller's LEDs and on the panel: an LED is
+as bright as its knob is high, and never quite dark. The small screen shows
+the page and the last control touched.
+
+### Shift
+
+Turning Shift on memorizes the knobs and toggle buttons of **every** page;
+turning it off brings them back. In between, play freely. Momentary buttons
+aren't part of it: they follow the finger.
+
+## Right-click menu
+
+On every module:
+
+- **Knob ranges**: 0–10, 0–5, 0–2, 0–1, ±1, ±2, ±5 or ±10 V, for all knobs, a
+  row, or one. A knob keeps its voltage when its range changes, if it fits.
+- **Button modes**: momentary or toggle, for all buttons or one.
+- **Page color**: by page number, or fixed.
+
+On LC3:
+
+- **Shift**: momentary (on while held) or toggle (press for on, again for off).
+- **Connect to Launch Control 3**
+
+## Building
+
+    make install                # RACK_DIR = the Rack SDK's folder
+    make -C test check          # offline test with a simulated controller
+    uv run --script tools/gen_panel.py    # regenerate the panels
+
+## License
+
+GPL-3.0-or-later. Not affiliated with Novation. The panel typeface is
+Montserrat (SIL OFL 1.1, see `tools/fonts/OFL.txt`).
