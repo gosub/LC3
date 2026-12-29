@@ -18,7 +18,7 @@ from gen_title_paths import glyph_advance, glyph_to_svg_d, text_width
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 H, HP = 128.5, 5.08
-BG, TEXT, PLATE, ACCENT = "#1e1e1e", "#d0d0d0", "#d0d0d0", "#00b8a0"
+BG, TEXT, PLATE, ACCENT = "#1e1e1e", "#d0d0d0", "#383838", "#00b8a0"
 COL0, COL_PITCH, ROW0, ROW_PITCH = 8.32, 12.0, 31.0, 11.0
 
 
@@ -56,7 +56,7 @@ class Panel:
             self.rect(x - 5.75, ROW0 - 6.3, 11.5, ROW_PITCH * 7 + 11.7, PLATE, 1.2)
             for row in range(8):
                 n = row + 1 + (8 if col == 1 else 0)
-                self.text(str(n), x - 4.2, ROW0 + ROW_PITCH * row - 4.4, 1.5, BG)
+                self.text(str(n), x - 4.2, ROW0 + ROW_PITCH * row - 4.4, 1.5)
 
     def save(self, name):
         with open(os.path.join(HERE, "..", "res", name + ".svg"), "w") as f:
