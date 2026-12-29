@@ -99,7 +99,7 @@ static void cc(uint8_t status, int number, int value) {
 static void turn(int knob, int steps) { cc(0xBF, 77 + knob, 64 + steps); }
 static void button(int i, bool down)  { cc(0xB0, 37 + i, down ? 127 : 0); }
 static void shift(bool down)          { cc(0xB6, 63, down ? 127 : 0); }
-static void tapPage(bool next)        { int n = next ? 107 : 106; cc(0xB0, n, 127); cc(0xB0, n, 0); }
+static void tapPage(bool next)        { int n = next ? 106 : 107; cc(0xB0, n, 127); cc(0xB0, n, 0); }
 
 // ── checks ───────────────────────────────────────────────────────────────────
 
@@ -147,7 +147,7 @@ int main() {
     check("pages are numbered along the chain", a->pageIndex == 0 && b->pageIndex == 1 && c->pageIndex == 2);
     check("the screen shows page 1 of 3", dev.text[0] == "PAGE 1/3");
     check("every LED was sent", dev.leds.size() == 29);
-    check("page up dark, page down lit", dev.leds[106] == 0 && dev.leds[107] != 0);
+    check("page down dark, page up lit", dev.leds[107] == 0 && dev.leds[106] != 0);
 
     // Knobs
     turn(0, 25); turn(15, 1); turn(15, 9);
@@ -182,7 +182,7 @@ int main() {
     int page1 = dev.leds[13];
     tapPage(true);
     run();
-    check("page down shows page 2", dev.text[0] == "PAGE 2/3" && dev.leds[13] != page1 && dev.leds[106] != 0);
+    check("page up shows page 2", dev.text[0] == "PAGE 2/3" && dev.leds[13] != page1 && dev.leds[107] != 0);
     turn(0, 10);
     run();
     check("knobs act on page 2 only", near(knob(b, 0), 1.f) && near(knob(a, 0), 2.5f));
@@ -194,7 +194,7 @@ int main() {
     check("and ends on release", near(gate(b, 0), 0.f));
     tapPage(true);
     run();
-    check("the last page is the end", dev.text[0] == "PAGE 3/3" && dev.leds[107] == 0);
+    check("the last page is the end", dev.text[0] == "PAGE 3/3" && dev.leds[106] == 0);
 
     // Shift, momentary
     b->momentary[3] = false;

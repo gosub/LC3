@@ -180,10 +180,10 @@ struct LC3 : PageModule {
             b = ledBrightness(v.levels[led]);
         else if (led < NUM_KNOBS + NUM_BUTTONS)
             b = ledBrightness((v.gates >> (led - NUM_KNOBS)) & 1);
-        else if (led == NUM_KNOBS + NUM_BUTTONS)       // Page up: a page before
-            b = v.page > 0 ? 0.5f : 0.f;
-        else if (led == NUM_KNOBS + NUM_BUTTONS + 1)   // Page down: a page after
+        else if (led == NUM_KNOBS + NUM_BUTTONS)       // Page up: a page after
             b = v.page + 1 < pageCount ? 0.5f : 0.f;
+        else if (led == NUM_KNOBS + NUM_BUTTONS + 1)   // Page down: a page before
+            b = v.page > 0 ? 0.5f : 0.f;
         // The other buttons are reserved, and dark
         auto channel = [=](uint8_t c) { return (int32_t) std::round(c * b * 127.f / 255.f); };
         return channel(v.color.r) << 16 | channel(v.color.g) << 8 | channel(v.color.b);
@@ -281,7 +281,7 @@ struct LC3 : PageModule {
                 return {value > 0 ? PageEvent::PRESS : PageEvent::RELEASE, (int8_t) button, 0};
             }
             if (value > 0 && (cc == lc3::PAGE_UP || cc == lc3::PAGE_DOWN)) {
-                int to = clamp(page + (cc == lc3::PAGE_DOWN ? 1 : -1), 0, pageCount - 1);
+                int to = clamp(page + (cc == lc3::PAGE_UP ? 1 : -1), 0, pageCount - 1);
                 if (to != page) lastTouched = -1;
                 currentPage = to;
             }

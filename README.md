@@ -21,7 +21,7 @@ right-click menu, or pick the DAW ports on the panel.
 |---|---|
 | Knobs 1–16 | the page's 16 CV outputs; the step size is a setting |
 | Buttons 1–8 | the page's 8 gate outputs, 10 V |
-| Page up / down | previous / next page |
+| Page up / down | next / previous page |
 | Shift | hold: see below |
 | Track, Function | not used yet |
 
