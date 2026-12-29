@@ -1,0 +1,490 @@
+#pragma once
+#include "plugin.hpp"
+
+// ── Page constants ───────────────────────────────────────────────────────────
+
+constexpr int NUM_KNOBS   = 16;   // two rows of eight
+constexpr int NUM_BUTTONS = 8;
+
+struct VoltRange { float min, max; const char* label; };
+static const VoltRange VOLT_RANGES[] = {
+    {  0.f, 10.f, "0 – 10 V"},
+    {  0.f,  5.f, "0 – 5 V"},
+    {  0.f,  2.f, "0 – 2 V"},
+    {  0.f,  1.f, "0 – 1 V"},
+    { -1.f,  1.f, "-1 – +1 V"},
+    { -2.f,  2.f, "-2 – +2 V"},
+    { -5.f,  5.f, "-5 – +5 V"},
+    {-10.f, 10.f, "-10 – +10 V"},
+};
+static constexpr int NUM_VOLT_RANGES = sizeof(VOLT_RANGES) / sizeof(VOLT_RANGES[0]);
+
+struct Rgb { uint8_t r, g, b; };
+
+struct PageColor { Rgb rgb; const char* name; };
+// In page order: page 1 is the first color, and so on, then around again.
+static const PageColor PAGE_COLORS[] = {
+    {{255,  80,   0}, "Orange"},
+    {{  0, 170, 255}, "Azure"},
+    {{ 40, 255,  40}, "Green"},
+    {{255,   0, 140}, "Pink"},
+    {{255, 200,   0}, "Yellow"},
+    {{120,  40, 255}, "Violet"},
+    {{  0, 255, 170}, "Aqua"},
+    {{255,   0,   0}, "Red"},
+};
+static constexpr int NUM_PAGE_COLORS = sizeof(PAGE_COLORS) / sizeof(PAGE_COLORS[0]);
+
+// LED brightness (0–1) for a control's position (0–1). Never dark, so the
+// page's color shows on every control.
+inline float ledBrightness(float level) {
+    return 0.06f + 0.94f * level * level;
+}
+
+// ── Expander messages ────────────────────────────────────────────────────────
+
+// One controller event, decoded by LC3. At most one per frame.
+struct PageEvent {
+    enum Type : uint8_t {
+        NONE,
+        KNOB,          // value = signed steps; active page only
+        PRESS,         // active page only
+        RELEASE,       // every page: a held gate ends where it began, even
+                       // if the page changed in between
+        RELEASE_ALL,   // the controller went away
+    };
+    Type   type;
+    int8_t index;
+    int8_t value;
+};
+
+// Left → right, one page further each hop.
+struct ToPage {
+    bool      valid;    // false = nothing received yet
+    bool      hold;     // Shift sampling on (a level, not an edge)
+    int       index;    // the receiver's own page index
+    int       active;   // the page on the controller
+    PageEvent event;
+};
+
+// What the controller shows for one page.
+struct PageView {
+    int     page;       // -1 = none
+    Rgb     color;
+    float   volts[NUM_KNOBS];
+    float   levels[NUM_KNOBS];   // positions, 0–1
+    uint8_t gates;               // one bit per button
+};
+
+// Right → left: the active page's view, on its way to LC3.
+struct ToHost {
+    int      count;     // pages from the sender rightward
+    PageView view;
+};
+
+// ── PageModule ───────────────────────────────────────────────────────────────
+// One page of controls: what LC3 and LC3+ have in common.
+//
+// Threads: menus run on the UI thread and only write single scalars (range,
+// momentary, color); process() reconciles the rest of the state with them.
+
+struct PageModule : Module {
+    enum OutputIds {
+        ENUMS(KNOB_OUTPUT, NUM_KNOBS),
+        ENUMS(BUTTON_OUTPUT, NUM_BUTTONS),
+        NUM_OUTPUTS
+    };
+    enum LightIds {
+        ENUMS(KNOB_LIGHT, NUM_KNOBS * 3),
+        ENUMS(BUTTON_LIGHT, NUM_BUTTONS * 3),
+        NUM_PAGE_LIGHTS
+    };
+
+    static constexpr int   KNOB_STEPS  = 100;      // steps from end to end
+    static constexpr float SMOOTH_TIME = 0.005f;   // seconds, against zipper noise
+    static constexpr float GATE_VOLTAGE = 10.f;
+
+    // Settings
+    int  range[NUM_KNOBS];
+    bool momentary[NUM_BUTTONS];
+    int  colorIndex;               // -1 = by page number
+
+    // State
+    float   volts[NUM_KNOBS];
+    float   smoothed[NUM_KNOBS];
+    uint8_t toggled;               // one bit per button
+    uint8_t pressed;
+
+    // Shift sampling: the values to go back to
+    bool    sampled;
+    float   sampledVolts[NUM_KNOBS];
+    uint8_t sampledToggled;
+
+    // Place in the chain
+    bool linked    = false;
+    int  pageIndex = 0;
+    bool active    = false;
+
+    PageModule* rightPage = nullptr;
+    dsp::ClockDivider lightDivider;
+
+    PageModule() {
+        rightExpander.producerMessage = new ToHost();
+        rightExpander.consumerMessage = new ToHost();
+        lightDivider.setDivision(128);
+        resetPage();
+    }
+
+    ~PageModule() {
+        delete (ToHost*) rightExpander.producerMessage;
+        delete (ToHost*) rightExpander.consumerMessage;
+    }
+
+    // True for LC3+, which continues the chain of the module on its left.
+    virtual bool isExpander() { return false; }
+
+    void configPageOutputs() {
+        for (int i = 0; i < NUM_KNOBS; i++)
+            configOutput(KNOB_OUTPUT + i, string::f("Knob %d", i + 1));
+        for (int i = 0; i < NUM_BUTTONS; i++)
+            configOutput(BUTTON_OUTPUT + i, string::f("Button %d", i + 1));
+    }
+
+    void resetPage() {
+        for (int i = 0; i < NUM_KNOBS; i++) {
+            range[i] = 0;
+            volts[i] = smoothed[i] = sampledVolts[i] = 0.f;
+        }
+        for (int i = 0; i < NUM_BUTTONS; i++)
+            momentary[i] = true;
+        colorIndex = -1;
+        toggled = pressed = sampledToggled = 0;
+        sampled = false;
+    }
+
+    void onReset(const ResetEvent& e) override {
+        Module::onReset(e);
+        resetPage();
+    }
+
+    void onExpanderChange(const ExpanderChangeEvent& e) override {
+        if (e.side != 1) return;
+        PageModule* p = dynamic_cast<PageModule*>(rightExpander.module);
+        rightPage = p && p->isExpander() ? p : nullptr;
+        // Nothing a former neighbor said is true any more
+        *(ToHost*) rightExpander.producerMessage = ToHost();
+        *(ToHost*) rightExpander.consumerMessage = ToHost();
+    }
+
+    Rgb color() const {
+        int c = colorIndex;
+        if (c < 0) c = pageIndex % NUM_PAGE_COLORS;
+        return PAGE_COLORS[c].rgb;
+    }
+
+    bool gate(int i) const {
+        return ((momentary[i] ? pressed : toggled) >> i) & 1;
+    }
+
+    float level(int i) const {
+        const VoltRange& r = VOLT_RANGES[range[i]];
+        return clamp((volts[i] - r.min) / (r.max - r.min), 0.f, 1.f);
+    }
+
+    // ── one frame of the page ────────────────────────────────────────────────
+
+    void applyMessage(const ToPage& msg) {
+        linked    = true;
+        pageIndex = msg.index;
+        active    = msg.active == msg.index;
+
+        // Following the level rather than the edge, a page that joins the
+        // chain late or was saved half way still ends up right.
+        if (msg.hold && !sampled) {
+            std::copy(volts, volts + NUM_KNOBS, sampledVolts);
+            sampledToggled = toggled;
+        } else if (!msg.hold && sampled) {
+            std::copy(sampledVolts, sampledVolts + NUM_KNOBS, volts);
+            toggled = sampledToggled;
+        }
+        sampled = msg.hold;
+
+        const PageEvent& e = msg.event;
+        const uint8_t bit = (uint8_t) (1 << (e.index & 7));
+        switch (e.type) {
+            case PageEvent::KNOB:
+                if (active) turnKnob(e.index, e.value);
+                break;
+            case PageEvent::PRESS:
+                if (active) {
+                    pressed |= bit;
+                    if (!momentary[e.index]) toggled ^= bit;
+                }
+                break;
+            case PageEvent::RELEASE:     pressed &= ~bit; break;
+            case PageEvent::RELEASE_ALL: pressed = 0;     break;
+            case PageEvent::NONE:                         break;
+        }
+    }
+
+    void unlink() {
+        linked  = false;
+        active  = false;
+        pressed = 0;
+    }
+
+    void turnKnob(int i, int steps) {
+        const VoltRange& r = VOLT_RANGES[range[i]];
+        float pos = std::round(level(i) * KNOB_STEPS) + steps;
+        volts[i] = r.min + (r.max - r.min) * clamp(pos / KNOB_STEPS, 0.f, 1.f);
+    }
+
+    void updateOutputs(float sampleTime) {
+        const float k = std::min(1.f, sampleTime / SMOOTH_TIME);
+        for (int i = 0; i < NUM_KNOBS; i++) {
+            // A new range keeps the voltage, as far as it reaches
+            const VoltRange& r = VOLT_RANGES[range[i]];
+            volts[i] = clamp(volts[i], r.min, r.max);
+            float d = volts[i] - smoothed[i];
+            smoothed[i] = std::fabs(d) < 1e-3f ? volts[i] : smoothed[i] + d * k;
+            outputs[KNOB_OUTPUT + i].setVoltage(smoothed[i]);
+        }
+        for (int i = 0; i < NUM_BUTTONS; i++) {
+            if (momentary[i]) toggled &= ~(1 << i);
+            outputs[BUTTON_OUTPUT + i].setVoltage(gate(i) ? GATE_VOLTAGE : 0.f);
+        }
+        if (lightDivider.process()) {
+            const Rgb c = color();
+            for (int i = 0; i < NUM_KNOBS; i++)
+                setRgb(KNOB_LIGHT + i * 3, c, ledBrightness(level(i)));
+            for (int i = 0; i < NUM_BUTTONS; i++)
+                setRgb(BUTTON_LIGHT + i * 3, c, ledBrightness(gate(i) ? 1.f : 0.f));
+        }
+    }
+
+    void setRgb(int light, Rgb c, float brightness) {
+        lights[light + 0].setBrightness(c.r / 255.f * brightness);
+        lights[light + 1].setBrightness(c.g / 255.f * brightness);
+        lights[light + 2].setBrightness(c.b / 255.f * brightness);
+    }
+
+    PageView view() const {
+        PageView v;
+        v.page  = pageIndex;
+        v.color = color();
+        v.gates = 0;
+        for (int i = 0; i < NUM_KNOBS; i++) {
+            v.volts[i]  = volts[i];
+            v.levels[i] = level(i);
+        }
+        for (int i = 0; i < NUM_BUTTONS; i++)
+            v.gates |= gate(i) << i;
+        return v;
+    }
+
+    // ── chain ────────────────────────────────────────────────────────────────
+
+    // Pass a message on to the next page, if there is one.
+    void forwardRight(const ToPage& msg) {
+        if (!rightPage) return;
+        ToPage* out = (ToPage*) rightPage->leftExpander.producerMessage;
+        *out = msg;
+        out->index = msg.index + 1;
+        rightPage->leftExpander.requestMessageFlip();
+    }
+
+    // This page and what the right side reports, as seen from the left.
+    ToHost report() const {
+        ToHost r;
+        if (rightPage) {
+            r = *(const ToHost*) rightExpander.consumerMessage;
+        } else {
+            r.count = 0;
+            r.view.page = -1;
+        }
+        r.count++;
+        if (active) r.view = view();
+        return r;
+    }
+
+    // ── saved data ───────────────────────────────────────────────────────────
+
+    json_t* dataToJson() override {
+        json_t* root = json_object();
+        json_t* jRange   = json_array();
+        json_t* jVolts   = json_array();
+        json_t* jSampled = json_array();
+        for (int i = 0; i < NUM_KNOBS; i++) {
+            json_array_append_new(jRange,   json_integer(range[i]));
+            json_array_append_new(jVolts,   json_real(volts[i]));
+            json_array_append_new(jSampled, json_real(sampledVolts[i]));
+        }
+        json_t* jMomentary = json_array();
+        for (int i = 0; i < NUM_BUTTONS; i++)
+            json_array_append_new(jMomentary, json_boolean(momentary[i]));
+        json_object_set_new(root, "range",          jRange);
+        json_object_set_new(root, "volts",          jVolts);
+        json_object_set_new(root, "momentary",      jMomentary);
+        json_object_set_new(root, "toggled",        json_integer(toggled));
+        json_object_set_new(root, "color",          json_integer(colorIndex));
+        json_object_set_new(root, "sampled",        json_boolean(sampled));
+        json_object_set_new(root, "sampledVolts",   jSampled);
+        json_object_set_new(root, "sampledToggled", json_integer(sampledToggled));
+        return root;
+    }
+
+    void dataFromJson(json_t* root) override {
+        json_t* j;
+        for (int i = 0; i < NUM_KNOBS; i++) {
+            if ((j = json_array_get(json_object_get(root, "range"), i)))
+                range[i] = clamp((int) json_integer_value(j), 0, NUM_VOLT_RANGES - 1);
+            if ((j = json_array_get(json_object_get(root, "volts"), i)))
+                volts[i] = smoothed[i] = (float) json_number_value(j);
+            if ((j = json_array_get(json_object_get(root, "sampledVolts"), i)))
+                sampledVolts[i] = (float) json_number_value(j);
+        }
+        for (int i = 0; i < NUM_BUTTONS; i++)
+            if ((j = json_array_get(json_object_get(root, "momentary"), i)))
+                momentary[i] = json_boolean_value(j);
+        if ((j = json_object_get(root, "toggled")))
+            toggled = (uint8_t) json_integer_value(j);
+        if ((j = json_object_get(root, "color")))
+            colorIndex = clamp((int) json_integer_value(j), -1, NUM_PAGE_COLORS - 1);
+        if ((j = json_object_get(root, "sampled")))
+            sampled = json_boolean_value(j);
+        if ((j = json_object_get(root, "sampledToggled")))
+            sampledToggled = (uint8_t) json_integer_value(j);
+    }
+};
+
+// ── PageWidget ───────────────────────────────────────────────────────────────
+
+// The page number in the page's color: bright while on the controller.
+struct PageNumber : widget::TransparentWidget {
+    PageModule* module = nullptr;
+    int preview = 1;               // shown in the module browser
+
+    void draw(const DrawArgs& args) override {
+        nvgBeginPath(args.vg);
+        nvgRoundedRect(args.vg, 0, 0, box.size.x, box.size.y, 2.5f);
+        nvgFillColor(args.vg, nvgRGB(0x0a, 0x0a, 0x0a));
+        nvgFill(args.vg);
+    }
+
+    void drawLayer(const DrawArgs& args, int layer) override {
+        if (layer != 1) return;
+        std::string text = "-";
+        NVGcolor c = nvgRGB(0x60, 0x60, 0x60);
+        if (!module || module->linked) {
+            text = string::f("%d", module ? module->pageIndex + 1 : preview);
+            Rgb rgb = module ? module->color() : PAGE_COLORS[preview - 1].rgb;
+            c = nvgRGB(rgb.r, rgb.g, rgb.b);
+            if (module && !module->active) c = nvgTransRGBAf(c, 0.4f);
+        }
+        std::shared_ptr<window::Font> font = APP->window->loadFont(
+            asset::system("res/fonts/ShareTechMono-Regular.ttf"));
+        if (!font || font->handle < 0) return;
+        nvgFontFaceId(args.vg, font->handle);
+        nvgFontSize(args.vg, 15.f);
+        nvgTextAlign(args.vg, NVG_ALIGN_CENTER | NVG_ALIGN_MIDDLE);
+        nvgFillColor(args.vg, c);
+        nvgText(args.vg, box.size.x / 2, box.size.y / 2, text.c_str(), NULL);
+    }
+};
+
+struct PageWidget : ModuleWidget {
+    // Same numbers as tools/gen_panel.py. One row per column of the
+    // controller: upper knob, lower knob, button.
+    static constexpr float COL0 = 8.32f, COL_PITCH = 12.f;
+    static constexpr float ROW0 = 31.f, ROW_PITCH = 11.f;
+
+    void addScrews() {
+        float right = box.size.x - 2 * RACK_GRID_WIDTH;
+        float bottom = RACK_GRID_HEIGHT - RACK_GRID_WIDTH;
+        for (float x : {RACK_GRID_WIDTH, right})
+            for (float y : {0.f, bottom})
+                addChild(createWidget<ScrewSilver>(Vec(x, y)));
+    }
+
+    // The page number and the jacks, in an 8HP block starting at x0 (mm).
+    void addPage(PageModule* module, float x0, int previewPage) {
+        PageNumber* number = createWidget<PageNumber>(mm2px(Vec(x0 + 15.32f, 14.f)));
+        number->box.size = mm2px(Vec(10.f, 5.5f));
+        number->module  = module;
+        number->preview = previewPage;
+        addChild(number);
+
+        for (int i = 0; i < NUM_KNOBS; i++)
+            addJack(module, x0, i / 8, i % 8, PageModule::KNOB_OUTPUT + i,
+                    PageModule::KNOB_LIGHT + i * 3);
+        for (int i = 0; i < NUM_BUTTONS; i++)
+            addJack(module, x0, 2, i, PageModule::BUTTON_OUTPUT + i,
+                    PageModule::BUTTON_LIGHT + i * 3);
+    }
+
+    void addJack(PageModule* module, float x0, int col, int row, int output, int light) {
+        Vec p(x0 + COL0 + COL_PITCH * col, ROW0 + ROW_PITCH * row);
+        addOutput(createOutputCentered<PJ301MPort>(mm2px(p), module, output));
+        addChild(createLightCentered<SmallLight<RedGreenBlueLight>>(
+            mm2px(p.plus(Vec(4.3f, -4.2f))), module, light));
+    }
+
+    void appendContextMenu(Menu* menu) override {
+        PageModule* m = getModule<PageModule>();
+        menu->addChild(new MenuSeparator);
+
+        menu->addChild(createSubmenuItem("Knob ranges", "", [=](Menu* sub) {
+            appendRangeMenu(sub, "All knobs", m, 0, NUM_KNOBS);
+            appendRangeMenu(sub, "Upper row (1–8)", m, 0, 8);
+            appendRangeMenu(sub, "Lower row (9–16)", m, 8, 16);
+            sub->addChild(new MenuSeparator);
+            for (int i = 0; i < NUM_KNOBS; i++)
+                appendRangeMenu(sub, string::f("Knob %d", i + 1), m, i, i + 1);
+        }));
+
+        menu->addChild(createSubmenuItem("Button modes", "", [=](Menu* sub) {
+            appendModeMenu(sub, "All buttons", m, 0, NUM_BUTTONS);
+            sub->addChild(new MenuSeparator);
+            for (int i = 0; i < NUM_BUTTONS; i++)
+                appendModeMenu(sub, string::f("Button %d", i + 1), m, i, i + 1);
+        }));
+
+        std::vector<std::string> colors = {"By page number"};
+        for (const PageColor& c : PAGE_COLORS) colors.push_back(c.name);
+        menu->addChild(createIndexSubmenuItem("Page color", colors,
+            [=]() { return m->colorIndex + 1; },
+            [=](int v) { m->colorIndex = v - 1; }));
+    }
+
+    // Setting of knobs first..last-1; the right text is empty when they differ.
+    static void appendRangeMenu(Menu* menu, std::string label, PageModule* m, int first, int last) {
+        auto common = [=]() {
+            for (int i = first; i < last; i++)
+                if (m->range[i] != m->range[first]) return -1;
+            return m->range[first];
+        };
+        int c = common();
+        menu->addChild(createSubmenuItem(label, c < 0 ? "" : VOLT_RANGES[c].label, [=](Menu* sub) {
+            for (int r = 0; r < NUM_VOLT_RANGES; r++)
+                sub->addChild(createCheckMenuItem(VOLT_RANGES[r].label, "",
+                    [=]() { return common() == r; },
+                    [=]() { for (int i = first; i < last; i++) m->range[i] = r; }));
+        }));
+    }
+
+    static void appendModeMenu(Menu* menu, std::string label, PageModule* m, int first, int last) {
+        auto common = [=]() {
+            for (int i = first; i < last; i++)
+                if (m->momentary[i] != m->momentary[first]) return -1;
+            return m->momentary[first] ? 0 : 1;
+        };
+        static const char* NAMES[] = {"Momentary", "Toggle"};
+        int c = common();
+        menu->addChild(createSubmenuItem(label, c < 0 ? "" : NAMES[c], [=](Menu* sub) {
+            for (int t = 0; t < 2; t++)
+                sub->addChild(createCheckMenuItem(NAMES[t], "",
+                    [=]() { return common() == t; },
+                    [=]() { for (int i = first; i < last; i++) m->momentary[i] = t == 0; }));
+        }));
+    }
+};
