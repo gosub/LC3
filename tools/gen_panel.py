@@ -73,7 +73,7 @@ main = Panel(16)
 main.text("LC3", main.w / 2, 8.5, 4.1)
 main.text("MIDI IN", 4.0, 28.6, 1.7, align="left")
 main.text("MIDI OUT", 4.0, 56.6, 1.7, align="left")
-main.text("SHIFT HOLD", 11.0, 92.0, 1.7, align="left")
+main.text("HOLD", 11.0, 92.0, 1.7, align="left")
 main.page(40.64)
 main.save("LC3")
 

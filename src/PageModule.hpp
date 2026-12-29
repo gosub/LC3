@@ -93,7 +93,7 @@ struct PageEvent {
 // Left → right, one page further each hop.
 struct ToPage {
     bool      valid;    // false = nothing received yet
-    bool      hold;     // Shift sampling on (a level, not an edge)
+    bool      hold;     // the hold is on (a level, not an edge)
     int       index;    // the receiver's own page index
     int       active;   // the page on the controller
     PageEvent event;
@@ -154,7 +154,7 @@ struct PageModule : Module {
     uint8_t toggled;               // one bit per button
     uint8_t pressed;
 
-    // Shift sampling: the values to go back to
+    // Hold: the values to go back to
     bool    sampled;
     float   sampledVolts[NUM_KNOBS];
     uint8_t sampledToggled;
@@ -251,7 +251,7 @@ struct PageModule : Module {
         } else if (!msg.hold && sampled) {
             std::copy(sampledVolts, sampledVolts + NUM_KNOBS, volts);
             toggled = sampledToggled;
-            // Shift returns at once, whatever the slew
+            // The hold returns at once, whatever the slew
             std::fill(direct, direct + NUM_KNOBS, true);
         }
         sampled = msg.hold;

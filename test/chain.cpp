@@ -98,7 +98,7 @@ static void cc(uint8_t status, int number, int value) {
 }
 static void turn(int knob, int steps) { cc(0xBF, 77 + knob, 64 + steps); }
 static void button(int i, bool down)  { cc(0xB0, 37 + i, down ? 127 : 0); }
-static void shift(bool down)          { cc(0xB6, 63, down ? 127 : 0); }
+static void hold(bool down)          { cc(0xB0, 66, down ? 127 : 0); }
 static void tapPage(bool next)        { int n = next ? 106 : 107; cc(0xB0, n, 127); cc(0xB0, n, 0); }
 
 // ── checks ───────────────────────────────────────────────────────────────────
@@ -196,20 +196,23 @@ int main() {
     run();
     check("the last page is the end", dev.text[0] == "PAGE 3/3" && dev.leds[106] == 0);
 
-    // Shift, momentary
+    // Hold, momentary
     b->momentary[3] = false;
-    shift(true); turn(5, 20); tapPage(false); turn(0, 30); button(3, true); button(3, false);
+    hold(true); turn(5, 20); tapPage(false); turn(0, 30); button(3, true); button(3, false);
     run();
-    check("Shift held: controls still move", near(knob(c, 5), 2.f) && near(knob(b, 0), 4.f) && near(gate(b, 3), 10.f));
+    check("Function held: controls still move", near(knob(c, 5), 2.f) && near(knob(b, 0), 4.f) && near(gate(b, 3), 10.f));
     check("the screen says so", dev.text[0] == "PAGE 2/3 HOLD");
-    shift(false);
+    const int functionOn = dev.leds[66];
+    hold(false);
     run();
-    check("Shift released: every page returns",
+    check("Function released: every page returns",
           near(knob(c, 5), 0.f) && near(knob(b, 0), 1.f) && near(gate(b, 3), 0.f) && near(knob(a, 0), 2.5f));
 
-    // Shift, toggle
-    a->shiftMode = LC3::TOGGLE;
-    shift(true); shift(false); turn(0, 50);
+    check("the Function LED is dimmer again", dev.leds[66] != 0 && dev.leds[66] != functionOn);
+
+    // Hold, toggle
+    a->holdMode = LC3::TOGGLE;
+    hold(true); hold(false); turn(0, 50);
     run();
     check("toggle: stays on after the release", near(knob(b, 0), 6.f) && a->hold);
     // Save and load in this state
@@ -220,39 +223,39 @@ int main() {
     json_t* ja2 = a->dataToJson();
     json_t* jb2 = b->dataToJson();
     check("saved data survives a round trip", json_equal(ja, ja2) && json_equal(jb, jb2));
-    shift(true); shift(false);
+    hold(true); hold(false);
     run();
     check("second press returns, also after loading", near(knob(b, 0), 1.f));
 
-    // Shift, auto
-    a->shiftMode = LC3::AUTO;
-    shift(true); turn(0, 50); shift(false);
+    // Hold, auto
+    a->holdMode = LC3::AUTO;
+    hold(true); turn(0, 50); hold(false);
     run();
     check("auto: moved while held, it returns on release", !a->hold && near(knob(b, 0), 1.f));
-    shift(true); shift(false);
+    hold(true); hold(false);
     run();
     check("auto: a tap latches", a->hold);
     turn(0, 50);
     run();
     check("auto: latched, controls move", near(knob(b, 0), 6.f));
-    shift(true);
+    hold(true);
     run();
     check("auto: the next press returns", !a->hold && near(knob(b, 0), 1.f));
-    shift(false);
+    hold(false);
     run();
     check("auto: its release changes nothing", !a->hold);
-    shift(true); button(0, true); button(0, false); shift(false);
+    hold(true); button(0, true); button(0, false); hold(false);
     run();
     check("auto: a button counts as a control", !a->hold);
 
-    // A patch saved with Shift held
-    a->shiftMode = LC3::MOMENTARY;
-    shift(true); turn(0, 50);
+    // A patch saved with Function held
+    a->holdMode = LC3::MOMENTARY;
+    hold(true); turn(0, 50);
     run();
     LC3Plus* d = new LC3Plus;
     json_t* held = b->dataToJson();
     d->dataFromJson(held);
-    shift(false);
+    hold(false);
     run();
     APP->engine->addModule(d);
     join(c, d);
@@ -323,7 +326,7 @@ int main() {
     b->range[6] = 0; b->step[6] = 0; b->slew[6] = 4;   // 2 s
     b->volts[6] = 0.f;
     run();
-    shift(true);                 // momentary: sampled at 0 V
+    hold(true);                 // momentary: sampled at 0 V
     turn(6, 50); turn(6, 50);
     run(0.4f);
     check("a slew is under way", knob(b, 6) > 5.5f && knob(b, 6) < 7.f);
@@ -332,9 +335,9 @@ int main() {
     check("nearly there after its time", knob(b, 6) > 9.9f && knob(b, 6) < 10.f);
     run(2.f);
     check("and it arrives exactly", knob(b, 6) == 10.f);
-    shift(false);
+    hold(false);
     run(0.06f);
-    check("Shift returns without the slew", knob(b, 6) == 0.f);
+    check("The hold returns without the slew", knob(b, 6) == 0.f);
     turn(6, 50);
     run(0.1f);
     check("the next turn slews again", knob(b, 6) > 0.5f && knob(b, 6) < 2.f);

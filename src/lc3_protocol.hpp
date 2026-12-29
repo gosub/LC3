@@ -9,7 +9,7 @@ namespace lc3 {
 constexpr uint8_t SYSEX_HEADER[] = {0xF0, 0x00, 0x20, 0x29, 0x02, 0x16};
 
 constexpr uint8_t CC_CH1  = 0xB0;   // buttons
-constexpr uint8_t CC_CH7  = 0xB6;   // feature controls, Shift
+constexpr uint8_t CC_CH7  = 0xB6;   // feature controls
 constexpr uint8_t CC_CH16 = 0xBF;   // encoders
 constexpr uint8_t NOTE_CH16 = 0x9F;
 
@@ -26,10 +26,11 @@ constexpr int PAGE_DOWN   = 107;
 constexpr int TRACK_LEFT  = 103;
 constexpr int TRACK_RIGHT = 102;
 constexpr int FUNCTION    = 66;
+// Shift is left alone: it is the firmware's own, and while it is down the
+// encoders only show their value ("touch") instead of changing it.
 
 // Feature controls, on CC_CH7
 constexpr uint8_t FEATURE_MODE          = 30;   // 1 and 2 are the DAW modes
-constexpr uint8_t FEATURE_SHIFT         = 63;
 constexpr uint8_t FEATURE_RELATIVE_ROW1 = 69;
 constexpr uint8_t FEATURE_RELATIVE_ROW2 = 72;
 
