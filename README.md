@@ -7,14 +7,6 @@ knobs and buttons: 16 CVs and 8 gates per page.
 - **LC3+** is one more page. Attach it to the right of LC3, or of another
   LC3+, as many as you like.
 
-## Connecting
-
-LC3 finds the controller by itself when it is added to a patch. It uses the
-**DAW** port, not the MIDI one, and puts the device in DAW mode, which it
-leaves when the module is removed or Rack closes. If the controller was
-plugged in later, or unplugged, choose *Connect to Launch Control 3* in the
-right-click menu, or pick the DAW ports on the panel.
-
 ## Controls
 
 ![The Launch Control 3 and what each control does](docs/controls.svg)
@@ -79,6 +71,14 @@ On LC3:
   next press; if a control moves while the button is held, it ends with the
   release.
 - **Connect to Launch Control 3**
+
+## Connecting
+
+LC3 finds the controller by itself when it is added to a patch. It uses the
+**DAW** port, not the MIDI one, and puts the device in DAW mode, which it
+leaves when the module is removed or Rack closes. If the controller was
+plugged in later, or unplugged, choose *Connect to Launch Control 3* in the
+right-click menu, or pick the DAW ports on the panel.
 
 ## Building
 
