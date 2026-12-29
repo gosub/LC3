@@ -293,6 +293,34 @@ int main() {
     b->dataFromJson(steps);
     check("the step is saved", b->step[4] == 2);
 
+    // Slew, on page 2
+    b->range[6] = 0; b->step[6] = 0; b->slew[6] = 4;   // 2 s
+    b->volts[6] = 0.f;
+    run();
+    shift(true);                 // momentary: sampled at 0 V
+    turn(6, 50); turn(6, 50);
+    run(0.4f);
+    check("a slew is under way", knob(b, 6) > 5.5f && knob(b, 6) < 7.f);
+    check("the screen shows the target", dev.text[1] == "KNOB 7  10.000 V");
+    run(1.6f);
+    check("nearly there after its time", knob(b, 6) > 9.9f && knob(b, 6) < 10.f);
+    run(2.f);
+    check("and it arrives exactly", knob(b, 6) == 10.f);
+    shift(false);
+    run(0.06f);
+    check("Shift returns without the slew", knob(b, 6) == 0.f);
+    turn(6, 50);
+    run(0.1f);
+    check("the next turn slews again", knob(b, 6) > 0.5f && knob(b, 6) < 2.f);
+    run(4.f);
+    b->range[6] = 3;             // 0 - 1 V
+    run(0.06f);
+    check("a narrower range takes effect at once", knob(b, 6) == 1.f);
+    json_t* slews = b->dataToJson();
+    b->slew[6] = 0;
+    b->dataFromJson(slews);
+    check("the slew is saved", b->slew[6] == 4);
+
     // Controller
     dev.leds.clear();
     cc(0xB6, 30, 2);

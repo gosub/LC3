@@ -48,6 +48,9 @@ On every module:
 - **Knob steps**: how far one step goes, for all knobs, a row, or one. Coarse
   (range / 100), fine (range / 1000), or for 1 V/oct a semitone or a cent. A
   knob moves onto the new grid at its next turn.
+- **Knob slew**: off, or 50 ms to 2 s for an output to glide to a new value,
+  for all knobs, a row, or one. The screen and LEDs show where it is going.
+  The return from Shift is always immediate.
 - **Button modes**: momentary or toggle, for all buttons or one.
 - **Page color**: by page number, or fixed.
 

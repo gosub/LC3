@@ -37,6 +37,18 @@ static const KnobStep KNOB_STEPS[] = {
 };
 static constexpr int NUM_KNOB_STEPS = sizeof(KNOB_STEPS) / sizeof(KNOB_STEPS[0]);
 
+// How long an output takes to reach a new value, near or far. Off still
+// has a little, against zipper noise.
+struct KnobSlew { float seconds; const char* label; };
+static const KnobSlew KNOB_SLEWS[] = {
+    {0.025f, "Off"},
+    {0.05f,  "50 ms"},
+    {0.2f,   "200 ms"},
+    {1.f,    "1 s"},
+    {2.f,    "2 s"},
+};
+static constexpr int NUM_KNOB_SLEWS = sizeof(KNOB_SLEWS) / sizeof(KNOB_SLEWS[0]);
+
 struct Rgb { uint8_t r, g, b; };
 
 struct PageColor { Rgb rgb; const char* name; };
@@ -104,7 +116,7 @@ struct ToHost {
 // One page of controls: what LC3 and LC3+ have in common.
 //
 // Threads: menus run on the UI thread and only write single scalars (range,
-// step, momentary, color); process() reconciles the rest of the state with them.
+// step, slew, momentary, color); process() reconciles the rest of the state with them.
 
 struct PageModule : Module {
     enum OutputIds {
@@ -118,18 +130,21 @@ struct PageModule : Module {
         NUM_PAGE_LIGHTS
     };
 
-    static constexpr float SMOOTH_TIME = 0.005f;   // seconds, against zipper noise
+    static constexpr float SLEW_TAUS    = 5.f;     // time constants in a slew: 99.3 %
     static constexpr float GATE_VOLTAGE = 10.f;
 
     // Settings
     int  range[NUM_KNOBS];
     int  step[NUM_KNOBS];
+    int  slew[NUM_KNOBS];
     bool momentary[NUM_BUTTONS];
     int  colorIndex;               // -1 = by page number
 
     // State
     float   volts[NUM_KNOBS];
-    float   smoothed[NUM_KNOBS];
+    double  smoothed[NUM_KNOBS];   // the output; a float would stall short of
+                                   // the target on a slow slew
+    bool    direct[NUM_KNOBS];     // on its way without the slew
     uint8_t toggled;               // one bit per button
     uint8_t pressed;
 
@@ -170,8 +185,10 @@ struct PageModule : Module {
 
     void resetPage() {
         for (int i = 0; i < NUM_KNOBS; i++) {
-            range[i] = step[i] = 0;
-            volts[i] = smoothed[i] = sampledVolts[i] = 0.f;
+            range[i] = step[i] = slew[i] = 0;
+            direct[i] = false;
+            volts[i] = sampledVolts[i] = 0.f;
+            smoothed[i] = 0.0;
         }
         for (int i = 0; i < NUM_BUTTONS; i++)
             momentary[i] = true;
@@ -224,6 +241,8 @@ struct PageModule : Module {
         } else if (!msg.hold && sampled) {
             std::copy(sampledVolts, sampledVolts + NUM_KNOBS, volts);
             toggled = sampledToggled;
+            // Shift returns at once, whatever the slew
+            std::fill(direct, direct + NUM_KNOBS, true);
         }
         sampled = msg.hold;
 
@@ -256,17 +275,26 @@ struct PageModule : Module {
         const float size = KNOB_STEPS[step[i]].size(r);
         float pos = std::round((volts[i] - r.min) / size) + steps;
         volts[i] = clamp(r.min + pos * size, r.min, r.max);
+        direct[i] = false;
     }
 
     void updateOutputs(float sampleTime) {
-        const float k = std::min(1.f, sampleTime / SMOOTH_TIME);
         for (int i = 0; i < NUM_KNOBS; i++) {
             // A new range keeps the voltage, as far as it reaches
             const VoltRange& r = VOLT_RANGES[range[i]];
-            volts[i] = clamp(volts[i], r.min, r.max);
-            float d = volts[i] - smoothed[i];
-            smoothed[i] = std::fabs(d) < 1e-3f ? volts[i] : smoothed[i] + d * k;
-            outputs[KNOB_OUTPUT + i].setVoltage(smoothed[i]);
+            if (volts[i] < r.min || volts[i] > r.max) {
+                volts[i] = clamp(volts[i], r.min, r.max);
+                direct[i] = true;    // not to linger outside the range
+            }
+            const double d = volts[i] - smoothed[i];
+            if (std::fabs(d) < 1e-3) {
+                smoothed[i] = volts[i];
+                direct[i] = false;
+            } else {
+                const float time = KNOB_SLEWS[direct[i] ? 0 : slew[i]].seconds;
+                smoothed[i] += d * std::min(1.f, sampleTime * SLEW_TAUS / time);
+            }
+            outputs[KNOB_OUTPUT + i].setVoltage((float) smoothed[i]);
         }
         for (int i = 0; i < NUM_BUTTONS; i++) {
             if (momentary[i]) toggled &= ~(1 << i);
@@ -332,11 +360,13 @@ struct PageModule : Module {
         json_t* root = json_object();
         json_t* jRange   = json_array();
         json_t* jStep    = json_array();
+        json_t* jSlew    = json_array();
         json_t* jVolts   = json_array();
         json_t* jSampled = json_array();
         for (int i = 0; i < NUM_KNOBS; i++) {
             json_array_append_new(jRange,   json_integer(range[i]));
             json_array_append_new(jStep,    json_integer(step[i]));
+            json_array_append_new(jSlew,    json_integer(slew[i]));
             json_array_append_new(jVolts,   json_real(volts[i]));
             json_array_append_new(jSampled, json_real(sampledVolts[i]));
         }
@@ -345,6 +375,7 @@ struct PageModule : Module {
             json_array_append_new(jMomentary, json_boolean(momentary[i]));
         json_object_set_new(root, "range",          jRange);
         json_object_set_new(root, "step",           jStep);
+        json_object_set_new(root, "slew",           jSlew);
         json_object_set_new(root, "volts",          jVolts);
         json_object_set_new(root, "momentary",      jMomentary);
         json_object_set_new(root, "toggled",        json_integer(toggled));
@@ -362,6 +393,8 @@ struct PageModule : Module {
                 range[i] = clamp((int) json_integer_value(j), 0, NUM_VOLT_RANGES - 1);
             if ((j = json_array_get(json_object_get(root, "step"), i)))
                 step[i] = clamp((int) json_integer_value(j), 0, NUM_KNOB_STEPS - 1);
+            if ((j = json_array_get(json_object_get(root, "slew"), i)))
+                slew[i] = clamp((int) json_integer_value(j), 0, NUM_KNOB_SLEWS - 1);
             if ((j = json_array_get(json_object_get(root, "volts"), i)))
                 volts[i] = smoothed[i] = (float) json_number_value(j);
             if ((j = json_array_get(json_object_get(root, "sampledVolts"), i)))
@@ -459,6 +492,7 @@ struct PageWidget : ModuleWidget {
 
         appendKnobMenu(menu, "Knob ranges", m->range, labels(VOLT_RANGES));
         appendKnobMenu(menu, "Knob steps", m->step, labels(KNOB_STEPS));
+        appendKnobMenu(menu, "Knob slew", m->slew, labels(KNOB_SLEWS));
 
         menu->addChild(createSubmenuItem("Button modes", "", [=](Menu* sub) {
             appendModeMenu(sub, "All buttons", m, 0, NUM_BUTTONS);
