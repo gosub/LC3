@@ -1,0 +1,282 @@
+// The modules in a real Rack engine, wired as neighbors, with a simulated
+// Launch Control 3 as a MIDI driver: controller messages in, voltages and
+// LED / screen messages out.
+
+// A test is a host, not a plugin, so it needs what rack.hpp marks internal;
+// these come first, without the guard.
+#include <context.hpp>
+#include <engine/Engine.hpp>
+#undef PRIVATE
+
+#include "../src/LC3.cpp"
+#include "../src/LC3Plus.cpp"
+
+#include <cstdio>
+#include <map>
+
+Plugin* pluginInstance = nullptr;
+
+void hostInit() {
+    contextSet(new Context);
+    APP->engine = new engine::Engine;
+    APP->engine->setSampleRate(48000.f);
+}
+
+// ── simulated controller ─────────────────────────────────────────────────────
+
+struct FakeInput : midi::InputDevice {
+    std::string getName() override { return "Launch Control 3 DAW"; }
+};
+
+struct FakeDevice : midi::OutputDevice {
+    std::string getName() override { return "Launch Control 3 DAW"; }
+
+    bool daw = false;
+    int  dawMessages = 0;
+    int  badMessages = 0;
+    std::map<int, bool> relative;
+    std::map<int, int>  leds;       // control index -> 0xRRGGBB, 7 bits each
+    std::string text[2];
+
+    void sendMessage(const midi::Message& m) override {
+        const std::vector<uint8_t>& b = m.bytes;
+        static const std::vector<uint8_t> HEADER = {0xF0, 0, 0x20, 0x29, 2, 0x16};
+        if (b.size() == 3 && b[0] == 0x9F && b[1] == 0x0C) {
+            daw = b[2] > 0;
+            dawMessages++;
+        } else if (b.size() == 3 && b[0] == 0xB6) {
+            relative[b[1]] = b[2] > 0;
+        } else if (b.size() > 8 && std::equal(HEADER.begin(), HEADER.end(), b.begin())
+                   && b.back() == 0xF7) {
+            for (size_t i = 1; i + 1 < b.size(); i++)
+                if (b[i] > 0x7F) badMessages++;
+            if (b[6] == 0x01 && b[7] == 0x53 && b.size() == 13)
+                leds[b[8]] = b[9] << 16 | b[10] << 8 | b[11];
+            else if (b[6] == 0x06 && b[7] == 0x35 && b[8] < 2)
+                text[b[8]] = std::string(b.begin() + 9, b.end() - 1);
+            else if (b[6] != 0x04)
+                badMessages++;
+        } else {
+            badMessages++;
+        }
+    }
+};
+
+struct FakeDriver : midi::Driver {
+    FakeInput in;
+    FakeDevice out;
+    std::string getName() override { return "Fake"; }
+    std::vector<int> getInputDeviceIds() override { return {0, 1, 2}; }
+    std::vector<int> getOutputDeviceIds() override { return {0, 1, 2}; }
+    std::string name(int id) {
+        static const char* NAMES[] = {"Launch Control XL 3 DAW", "Launch Control 3 MIDI",
+                                      "Launch Control 3 DAW"};
+        return id >= 0 && id < 3 ? NAMES[id] : "";
+    }
+    std::string getInputDeviceName(int id) override { return name(id); }
+    std::string getOutputDeviceName(int id) override { return name(id); }
+    midi::InputDevice* subscribeInput(int id, midi::Input* p) override {
+        if (id != 2) return nullptr;
+        in.subscribe(p);
+        return &in;
+    }
+    void unsubscribeInput(int id, midi::Input* p) override { in.unsubscribe(p); }
+    midi::OutputDevice* subscribeOutput(int id, midi::Output* p) override {
+        if (id != 2) return nullptr;
+        out.subscribe(p);
+        return &out;
+    }
+    void unsubscribeOutput(int id, midi::Output* p) override { out.unsubscribe(p); }
+};
+
+static FakeDriver* driver;
+
+static void cc(uint8_t status, int number, int value) {
+    midi::Message m;
+    m.bytes = {status, (uint8_t) number, (uint8_t) value};
+    driver->in.onMessage(m);
+}
+static void turn(int knob, int steps) { cc(0xBF, 77 + knob, 64 + steps); }
+static void button(int i, bool down)  { cc(0xB0, 37 + i, down ? 127 : 0); }
+static void shift(bool down)          { cc(0xB6, 63, down ? 127 : 0); }
+static void tapPage(bool next)        { int n = next ? 107 : 106; cc(0xB0, n, 127); cc(0xB0, n, 0); }
+
+// ── checks ───────────────────────────────────────────────────────────────────
+
+static int failures = 0;
+
+static void check(const char* what, bool ok) {
+    printf("%s  %s\n", ok ? "PASS" : "FAIL", what);
+    if (!ok) failures++;
+}
+
+static void run(float seconds = 0.1f) {
+    for (int n = (int) (seconds * 48000 / 64); n > 0; n--)
+        APP->engine->stepBlock(64);
+}
+
+static float knob(PageModule* m, int i) { return m->outputs[PageModule::KNOB_OUTPUT + i].getVoltage(); }
+static float gate(PageModule* m, int i) { return m->outputs[PageModule::BUTTON_OUTPUT + i].getVoltage(); }
+static bool near(float a, float b) { return std::fabs(a - b) < 1e-3f; }
+
+static void join(Module* left, Module* right) {
+    left->rightExpander.moduleId = right->id;
+    right->leftExpander.moduleId = left->id;
+}
+static void split(Module* left, Module* right) {
+    left->rightExpander.moduleId = right->leftExpander.moduleId = -1;
+}
+
+int main() {
+    random::init();
+    hostInit();
+    driver = new FakeDriver;
+    midi::addDriver(-100, driver);
+    FakeDevice& dev = driver->out;
+
+    LC3* a = new LC3;
+    LC3Plus* b = new LC3Plus;
+    LC3Plus* c = new LC3Plus;
+    for (Module* m : std::initializer_list<Module*>{a, b, c}) APP->engine->addModule(m);
+    join(a, b);
+    join(b, c);
+    run();
+
+    check("the DAW port is found and DAW mode entered", a->midiOutput.deviceId == 2 && dev.daw);
+    check("both encoder rows are relative", dev.relative[69] && dev.relative[72]);
+    check("pages are numbered along the chain", a->pageIndex == 0 && b->pageIndex == 1 && c->pageIndex == 2);
+    check("the screen shows page 1 of 3", dev.text[0] == "PAGE 1/3");
+    check("every LED was sent", dev.leds.size() == 29);
+    check("page up dark, page down lit", dev.leds[106] == 0 && dev.leds[107] != 0);
+
+    // Knobs
+    turn(0, 25); turn(15, 1); turn(15, 9);
+    run();
+    check("knob 1 at 2.5 V", near(knob(a, 0), 2.5f));
+    check("knob 16 adds its steps", near(knob(a, 15), 1.f));
+    check("the screen shows the knob", dev.text[1] == "KNOB 16  1.00 V");
+    check("other pages stay", near(knob(b, 0), 0.f));
+    turn(1, 63); turn(1, 63);
+    run();
+    check("a knob stops at the end of its range", near(knob(a, 1), 10.f));
+    a->range[1] = 6;
+    run();
+    check("a narrower range limits the voltage", near(knob(a, 1), 5.f));
+    a->range[2] = 6;
+    run();
+    check("a bipolar range keeps 0 V", near(knob(a, 2), 0.f));
+    turn(2, -10);
+    run();
+    check("and goes below it", near(knob(a, 2), -1.f));
+
+    // Buttons
+    a->momentary[1] = false;
+    button(0, true); button(1, true);
+    run();
+    check("buttons send 10 V", near(gate(a, 0), 10.f) && near(gate(a, 1), 10.f));
+    button(0, false); button(1, false);
+    run();
+    check("momentary falls, toggle stays", near(gate(a, 0), 0.f) && near(gate(a, 1), 10.f));
+
+    // Pages
+    int page1 = dev.leds[13];
+    tapPage(true);
+    run();
+    check("page down shows page 2", dev.text[0] == "PAGE 2/3" && dev.leds[13] != page1 && dev.leds[106] != 0);
+    turn(0, 10);
+    run();
+    check("knobs act on page 2 only", near(knob(b, 0), 1.f) && near(knob(a, 0), 2.5f));
+    button(0, true); tapPage(true);
+    run();
+    check("a gate held across a page change stays", near(gate(b, 0), 10.f) && near(gate(c, 0), 0.f));
+    button(0, false);
+    run();
+    check("and ends on release", near(gate(b, 0), 0.f));
+    tapPage(true);
+    run();
+    check("the last page is the end", dev.text[0] == "PAGE 3/3" && dev.leds[107] == 0);
+
+    // Shift, momentary
+    b->momentary[3] = false;
+    shift(true); turn(5, 20); tapPage(false); turn(0, 30); button(3, true); button(3, false);
+    run();
+    check("Shift held: controls still move", near(knob(c, 5), 2.f) && near(knob(b, 0), 4.f) && near(gate(b, 3), 10.f));
+    check("the screen says so", dev.text[0] == "PAGE 2/3 HOLD");
+    shift(false);
+    run();
+    check("Shift released: every page returns",
+          near(knob(c, 5), 0.f) && near(knob(b, 0), 1.f) && near(gate(b, 3), 0.f) && near(knob(a, 0), 2.5f));
+
+    // Shift, toggle
+    a->shiftToggles = true;
+    shift(true); shift(false); turn(0, 50);
+    run();
+    check("toggle: stays on after the release", near(knob(b, 0), 6.f) && a->hold);
+    // Save and load in this state
+    json_t* ja = a->dataToJson();
+    json_t* jb = b->dataToJson();
+    a->dataFromJson(ja);
+    b->dataFromJson(jb);
+    json_t* ja2 = a->dataToJson();
+    json_t* jb2 = b->dataToJson();
+    check("saved data survives a round trip", json_equal(ja, ja2) && json_equal(jb, jb2));
+    shift(true); shift(false);
+    run();
+    check("second press returns, also after loading", near(knob(b, 0), 1.f));
+
+    // A patch saved with Shift held, momentary
+    a->shiftToggles = false;
+    shift(true); turn(0, 50);
+    run();
+    LC3Plus* d = new LC3Plus;
+    json_t* held = b->dataToJson();
+    d->dataFromJson(held);
+    shift(false);
+    run();
+    APP->engine->addModule(d);
+    join(c, d);
+    run();
+    check("a page saved half way returns", near(knob(d, 0), 1.f));
+    check("a longer chain is counted", dev.text[0] == "PAGE 2/4");
+
+    // Chain edits
+    button(2, true);
+    run();
+    split(a, b);
+    run();
+    check("a detached page releases its gates and is unlinked", near(gate(b, 2), 0.f) && !b->linked && !d->linked);
+    check("LC3 falls back to its own page", dev.text[0] == "PAGE 1/1");
+    button(2, false);
+    join(a, b);
+    run();
+    check("attached again, the page is back", dev.text[0] == "PAGE 2/4");
+    APP->engine->bypassModule(b, true);
+    turn(1, 1);
+    run();
+    check("a bypassed page keeps the chain", d->linked && near(knob(b, 1), 0.f) && dev.text[0] == "PAGE 2/4");
+    APP->engine->bypassModule(b, false);
+    turn(1, 1);
+    run();
+    check("no event is applied twice", near(knob(b, 1), 0.2f));
+
+    // Controller
+    dev.leds.clear();
+    cc(0xB6, 30, 2);
+    run();
+    check("back from a custom mode, all LEDs again", dev.leds.size() == 29);
+    button(4, true);
+    run();
+    a->midiInput.setDeviceId(-1);
+    a->midiOutput.setDeviceId(-1);
+    run();
+    check("without the controller no gate hangs", near(gate(b, 4), 0.f));
+    a->selectController();
+    run();
+    check("reconnected", dev.daw);
+    check("no malformed message", dev.badMessages == 0);
+    APP->engine->removeModule(a);
+    check("removing LC3 leaves DAW mode", !dev.daw);
+
+    printf("%d failed\n", failures);
+    return failures ? 1 : 0;
+}
