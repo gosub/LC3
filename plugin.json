@@ -7,6 +7,9 @@
   "author": "Giampaolo Guiducci",
   "authorEmail": "giampaolo.guiducci@gmail.com",
   "authorUrl": "https://github.com/gosub",
+  "pluginUrl": "https://github.com/gosub/LC3",
+  "manualUrl": "https://github.com/gosub/LC3/blob/main/README.md",
+  "sourceUrl": "https://github.com/gosub/LC3",
   "modules": [
     {
       "slug": "LC3",
